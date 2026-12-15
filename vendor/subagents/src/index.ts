@@ -14,6 +14,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { type AgentSession, defineTool, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { WorkflowPanel } from "../../../workflow-panel.ts";
 import type { ExternalWork } from "../../../coordination.ts";
 import { SubagentWorkAdapter } from "../../../work-adapters.ts";
 import { Container, isKeyRelease, matchesKey, type ScrollViewScrollbar, type SettingItem, Text } from "@earendil-works/pi-tui";
@@ -64,7 +65,6 @@ import { createMentionProvider, mentionRoster, type TypeInfo } from "./ui/agent-
 import {
   type AgentActivity,
   type AgentDetails,
-  AgentWidget,
   buildInvocationTags,
   describeActivity,
   fgPreservingNestedStyles,
@@ -78,11 +78,10 @@ import {
   getPromptModeLabel,
   SPINNER,
   type Theme,
-  type UICtx,
 } from "./ui/agent-widget.js";
 import { createAgentsMenu } from "./ui/agents-menu.js";
 import { ConversationViewer, getConversationOverlayOptions, type ViewerBackgroundAction } from "./ui/conversation-viewer.js";
-import { FleetList, type FleetUICtx, type FleetWorkflow } from "./ui/fleet-list.js";
+import { FleetList, type FleetWorkflow } from "./ui/fleet-list.js";
 import { createSettingsPage, type SettingsPageDeps } from "./ui/settings-menu.js";
 import { renderWorkflowCard, renderWorkflowEntryCard } from "./ui/workflow-card.js";
 import { WorkflowCardRedraws } from "./ui/workflow-card-redraw.js";
@@ -282,7 +281,7 @@ export const WORKFLOW_FILE_FLAG = "subagents-workflow-file";
  */
 export { FOREIGN_WORKFLOW_TOOL_NAMES, WORKFLOW_ENTRY_TYPE, type WorkflowEntryData, workflowEntryData };
 
-export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
+export default function (pi: ExtensionAPI, externalWork?: ExternalWork, panel?: WorkflowPanel) {
   // Child AgentSessions load normal extensions. Re-entering this extension there
   // would create another manager and leak handlers. Nested orchestration is
   // injected as scoped custom tools by the existing manager instead.
@@ -413,11 +412,11 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
   /** Show `~$X` next to token counts in the subagent surfaces. */
   let showCost = false;
   function isShowCostEnabled(): boolean { return showCost; }
-  function setShowCost(b: boolean): void { showCost = b; widget.update(); fleet.update(); }
+  function setShowCost(b: boolean): void { showCost = b; fleet.update(); }
   /** Name the model and thinking level on the widget's running rows and the fleet rows. */
   let showModel = false;
   function isShowModelEnabled(): boolean { return showModel; }
-  function setShowModel(b: boolean): void { showModel = b; widget.update(); fleet.update(); }
+  function setShowModel(b: boolean): void { showModel = b; fleet.update(); }
   /**
    * How much of the conversation viewer renders as Markdown. Read through a
    * getter by the viewer rather than captured like `showCost`, because the
@@ -462,8 +461,7 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
 
   function sendIndividualNudge(record: AgentRecord) {
     agentActivity.delete(record.id);
-    widget.markFinished(record.id);
-    fleet.onAgentFinished(record.id);
+    fleet.markFinished(record.id);
     // Built now, so a resume before the send cannot rewrite it. A record that
     // cannot be formatted is skipped, as a failed send always was.
     try {
@@ -474,14 +472,13 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
       };
       outbox.add({ ids: [record.id], build: () => message });
     } catch { /* ignore stale completion side-effect errors */ }
-    widget.update();
+    fleet.update();
   }
 
   // ---- Group join manager (`group` join mode only) ----
   const groupJoin = new GroupJoinManager(
     (records, partial) => {
-      for (const r of records) { agentActivity.delete(r.id); widget.markFinished(r.id); fleet.onAgentFinished(r.id); }
-
+      for (const r of records) { agentActivity.delete(r.id); fleet.markFinished(r.id); }
       const members = records.filter(r => !r.resultConsumed).flatMap(r => {
         try {
           return [{ id: r.id, text: formatTaskNotification(r, 300, showCost), details: buildNotificationDetails(r, 300, agentActivity.get(r.id)) }];
@@ -507,7 +504,7 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
           },
         });
       }
-      widget.update();
+      fleet.update();
     },
     30_000,
   );
@@ -536,16 +533,15 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
     // Skip notification if result was already consumed via get_subagent_result
     if (record.resultConsumed) {
       agentActivity.delete(record.id);
-      widget.markFinished(record.id);
-      fleet.onAgentFinished(record.id);
-      widget.update();
+      fleet.markFinished(record.id);
+      fleet.update();
       return;
     }
 
     // A `group` spawn whose turn has not ended yet: its group is registered at
     // that turn's end, which picks this completion up retroactively.
     if (turnGroupSpawns.includes(record.id)) {
-      widget.update();
+      fleet.update();
       return;
     }
 
@@ -555,7 +551,7 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
     }
     // 'held' → do nothing, group will fire later
     // 'delivered' → group callback already fired
-    widget.update();
+    fleet.update();
   }, undefined, (record) => {
     if (!isTopLevelAgent(record)) {
       // An owned agent never queues (it takes no pool slot) and has no
@@ -573,9 +569,6 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
     // Agent-tool spawns refresh these surfaces in their tool handler, but RPC
     // and scheduler spawns enter through the manager directly.
     if (currentCtx?.hasUI) {
-      widget.ensureTimer();
-      widget.update();
-      fleet.ensureTimer();
       fleet.update();
     }
     // Emit started event when agent transitions to running (including from queue)
@@ -802,8 +795,7 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
     invalidatePackageCache();
     reloadCustomAgents();
     if (ctx.hasUI) {
-      widget.setUICtx(ctx.ui);
-      fleet.setUICtx(ctx.ui as any);
+      fleet.setUICtx(ctx.ui);
       watchHandoffKey(ctx.ui);
     }
     manager.clearCompleted(true);
@@ -1155,7 +1147,6 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
     // `session_before_switch` deliberately keeps both: a vetoed switch continues
     // this session, where the live UI and group state must survive.
     groupJoin.dispose();
-    widget.dispose();
     outbox.dispose();
     fleet.dispose();
     unsubHandoffKey?.();
@@ -1182,8 +1173,7 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
   // everything else; "off" = hide the widget entirely. Read live at render time.
   let widgetMode: WidgetMode = "background";
   function getWidgetMode(): WidgetMode { return widgetMode; }
-  const widget = new AgentWidget(manager, agentActivity, getWidgetMode, isShowCostEnabled, isShowModelEnabled);
-  function setWidgetMode(m: WidgetMode): void { widgetMode = m; widget.update(); }
+  function setWidgetMode(m: WidgetMode): void { widgetMode = m; fleet.update(); }
 
   /**
    * Foreground `Agent` calls whose run can be handed to the background, by
@@ -1211,9 +1201,6 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
       }
     }
     if (sent > 0) {
-      widget.ensureTimer();
-      widget.update();
-      fleet.ensureTimer();
       fleet.update();
     }
     return sent;
@@ -1263,12 +1250,7 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
     return mode === "always" || mode === "hidden" ? mode : "auto";
   }
 
-  // Claude Code-style FleetView: navigable list of main + subagents below the editor.
-  // The trailing arguments keep a conversation overlay opened here identical to
-  // one opened from `/agents`: same settings on the way in, same persist out.
-  const fleet = new FleetList(manager, agentActivity, isShowCostEnabled, getViewerMarkdown,
-    (mode) => chooseViewerMarkdown(mode, currentCtx as unknown as ExtensionCommandContext | undefined),
-    getFullscreenScrollbar, backgroundActionFor, isShowModelEnabled);
+  const fleet = new FleetList(manager, agentActivity, panel, isShowCostEnabled, isShowModelEnabled, getWidgetMode);
   let fleetViewEnabled = true;
   function isFleetViewEnabled(): boolean { return fleetViewEnabled; }
   function setFleetViewEnabled(b: boolean): void { fleetViewEnabled = b; fleet.setEnabled(b); }
@@ -1469,10 +1451,7 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
     // This agent already finished once, so the widget holds a finished-age
     // for it that is past the linger limit — without clearing it, the
     // resumed run's ✓/✗ line never renders and the agent just vanishes.
-    widget.markRunning(id);
-    widget.ensureTimer();
-    widget.update();
-    fleet.ensureTimer();
+    fleet.markRunning(id);
     fleet.update();
 
     // Resume ignores subagent_type (the record keeps the type it was
@@ -1486,10 +1465,9 @@ export default function (pi: ExtensionAPI, externalWork?: ExternalWork) {
 
   // Grab UI context from first tool execution + clear lingering widget on new turn
   pi.on("tool_execution_start", async (_event, ctx) => {
-    widget.setUICtx(ctx.ui as UICtx);
-    fleet.setUICtx(ctx.ui as unknown as FleetUICtx);
+    fleet.setUICtx(ctx.ui);
     watchHandoffKey(ctx.ui);
-    widget.onTurnStart();
+    fleet.onTurnStart();
   });
 
   // The parent's tool batch is done and its next model call not yet made: the
@@ -1779,11 +1757,14 @@ Terse command-style prompts produce shallow, generic work.
         restoreBackground: rowBackground,
         bold: true,
       });
-      return new Text(rowBackground + "▸ " + name + (desc ? "  " + theme.fg("muted", desc) : ""), 0, 0);
+      const title = new Text(rowBackground + "▸ " + name + (desc ? "  " + theme.fg("muted", desc) : ""), 0, 0);
+      // Pi renders the title first. The result fills in the shared per-call ID.
+      return fleet.conversationLink(title, context.state);
     },
 
     renderResult(result, { expanded, isPartial }, theme, renderContext) {
       const details = result.details as AgentDetails | undefined;
+      renderContext.state.agentId = details?.agentId;
       const text = result.content[0]?.type === "text" ? result.content[0].text : "";
       // Pi reports pre-execution failures (extension block, abort, argument
       // validation) as `{ content: [reason], details: {} }` with isError set —
@@ -1819,12 +1800,13 @@ Terse command-style prompts produce shallow, generic work.
         if (details.backgroundHint && details.durationMs >= BACKGROUND_HINT_DELAY_MS) {
           status.addChild(new Text(theme.fg("dim", "     (ctrl+b to run in background)"), 0, 0));
         }
-        return status;
+        return fleet.conversationLink(status, renderContext.state);
       }
 
       // ---- Background agent launched ----
       if (details.status === "background") {
-        return new Text(theme.fg("dim", `  ⎿  Running in background (ID: ${details.agentId})`), 0, 0);
+        const line = new Text(theme.fg("dim", `  ⎿  Running in background (ID: ${details.agentId})`), 0, 0);
+        return fleet.conversationLink(line, renderContext.state);
       }
 
       // ---- Completed / Steered ----
@@ -1884,9 +1866,6 @@ Terse command-style prompts produce shallow, generic work.
     // ---- Execute ----
 
     execute: async (toolCallId, callParams, signal, onUpdate, ctx) => {
-      // Ensure we have UI context for widget rendering
-      widget.setUICtx(ctx.ui as UICtx);
-
       // Reload custom agents so new project/global .md files are picked up without restart
       reloadCustomAgents();
 
@@ -2193,9 +2172,7 @@ Terse command-style prompts produce shallow, generic work.
         const { state: resumeState, callbacks: resumeCallbacks } = createActivityTracker(resumeMaxTurns);
         resumeState.session = existing.session;
         agentActivity.set(existing.id, resumeState);
-        widget.markRunning(existing.id);
-        widget.ensureTimer();
-        fleet.ensureTimer();
+        fleet.markRunning(existing.id);
         fleet.update();
         let record: AgentRecord | undefined;
         try {
@@ -2206,8 +2183,8 @@ Terse command-style prompts produce shallow, generic work.
           });
         } finally {
           agentActivity.delete(existing.id);
-          widget.markFinished(existing.id);
-          fleet.onAgentFinished(existing.id);
+          fleet.markFinished(existing.id);
+          fleet.update();
         }
         if (!record) {
           return textResult(`Failed to resume agent "${params.resume}".`);
@@ -2301,9 +2278,6 @@ Terse command-style prompts produce shallow, generic work.
         joinTurnGroup(id, joinMode);
 
         agentActivity.set(id, bgState);
-        widget.ensureTimer();
-        widget.update();
-        fleet.ensureTimer();
         fleet.update();
 
         if (record) pi.events.emit("subagents:created", { ...toSubagentInfo(record), isBackground: true });
@@ -2335,6 +2309,7 @@ Terse command-style prompts produce shallow, generic work.
         const fgRecord = fgId ? manager.getRecord(fgId) : undefined;
         const details: AgentDetails = {
           ...detailBaseFor(fgRecord),
+          agentId: fgId,
           toolUses: fgState.toolUses,
           tokens: fgRecord ? formatLifetimeTokens(fgRecord) : "",
           cost: fgRecord ? getLifetimeCost(fgRecord.lifetimeUsage) : 0,
@@ -2380,8 +2355,6 @@ Terse command-style prompts produce shallow, generic work.
           if (a.session === session) {
             fgId = a.id;
             agentActivity.set(a.id, fgState);
-            widget.ensureTimer();
-            fleet.ensureTimer();
             fleet.update();
             break;
           }
@@ -2461,8 +2434,8 @@ Terse command-style prompts produce shallow, generic work.
         // background settle in `onComplete` tears it down when it really ends.
         if (fgId && !backgrounded) {
           agentActivity.delete(fgId);
-          widget.markFinished(fgId);
-          fleet.onAgentFinished(fgId);
+          fleet.markFinished(fgId);
+          fleet.update();
         }
       }
 
@@ -2558,9 +2531,7 @@ Terse command-style prompts produce shallow, generic work.
    * the same way the card derives them.
    */
   function fleetWorkflows(): FleetWorkflow[] {
-    // Cached counters only, no derivation: the fleet list calls this on a
-    // 200ms tick and reads the roster several times per update, so walking a
-    // run's progress log here would put O(log) work in the render loop.
+    // Use cached progress counters on each panel refresh.
     return [...workflowTasks.values()].map(task => ({
       id: task.id,
       name: task.meta?.name ?? task.workflowName ?? task.id,
@@ -2571,7 +2542,6 @@ Terse command-style prompts produce shallow, generic work.
       phase: task.status === "running" || task.status === "paused" ? task.phaseLabel : "",
       startedAt: task.startTime,
       ...(task.endTime !== undefined ? { completedAt: task.endTime } : {}),
-      tokens: task.totalTokens,
     }));
   }
 
@@ -2641,7 +2611,6 @@ Terse command-style prompts produce shallow, generic work.
    * boundary — rendered by the existing `subagent-notification` renderer.
    */
   function notifyWorkflowFinished(task: WorkflowTask) {
-    widget.update();
     fleet.update();
     workflowCards.flush(task.id);
     const result = workflowResultText(task);
@@ -2822,7 +2791,6 @@ Terse command-style prompts produce shallow, generic work.
       // are owned by it, so their lifecycle callbacks no longer refresh these
       // surfaces — nothing else would register the widget for a run whose
       // first agent has not started yet.
-      widget.update();
       fleet.update();
 
       // Background, like Claude Code: the id comes back now and the run keeps
@@ -2907,7 +2875,6 @@ Terse command-style prompts produce shallow, generic work.
       }
 
       workflowsEnabled = false; // not setWorkflowsEnabled: this is not the user pinning it
-      widget.update();
       fleet.update();
       warn(verdict.message);
 
@@ -2985,7 +2952,6 @@ Terse command-style prompts produce shallow, generic work.
 
     const task = createWorkflowTask({ id: workflowRunId(), script, scriptPath: path, meta });
     workflowTasks.set(task.id, task);
-    widget.update();
     fleet.update();
     report(`Running workflow ${meta.name}…`, "info");
 
@@ -3001,7 +2967,6 @@ Terse command-style prompts produce shallow, generic work.
         content: formatWorkflowNotification(task),
         display: false,
       }, { deliverAs: "nextTurn" });
-      widget.update();
       fleet.update();
     });
   }
@@ -3570,7 +3535,7 @@ Terse command-style prompts produce shallow, generic work.
         {
           id: "fleetView",
           label: "Fleet view",
-          description: "Claude Code-style main+subagents list below the editor (↓/← to navigate, Enter to view)",
+          description: "Show active runs in the workflow panel. Press ↓ in an empty editor to open the agents window.",
           currentValue: isFleetViewEnabled() ? "on" : "off",
           values: ["on", "off"],
         },
@@ -3909,7 +3874,7 @@ Terse command-style prompts produce shallow, generic work.
     onTaskChange: task => workflowCards.request(task.id),
   };
 
-  fleet.setWorkflowSource(fleetWorkflows, id => openWorkflowFromFleet(id, workflowMenuDeps));
+  fleet.setWorkflowSource(fleetWorkflows);
   fleet.setTuiModeObserver(mode => {
     const was = tuiMode();
     seenTuiMode = mode;
@@ -3924,11 +3889,27 @@ Terse command-style prompts produce shallow, generic work.
     isWorkflowsEnabled,
     reloadCustomAgents,
     getModelLabel,
-    viewAgentConversation,
     showSettings,
   });
+  if (panel) {
+    panel.docks.agents = async (ctx, initial) => {
+      const commandCtx = workflowMenuDeps.getCtx();
+      const activation = currentCtx;
+      if (!commandCtx || !activation) return;
+      await fleet.openDock(ctx.ui, initial, {
+        current: () => currentCtx === activation,
+        manage: () => showAgentsMenu(commandCtx),
+        workflow: id => openWorkflowFromFleet(id, workflowMenuDeps),
+        conversation: record => viewAgentConversation(commandCtx, record),
+      });
+    };
+    pi.registerShortcut('alt+a', { description: 'Open agents', handler: () => panel.open({ dock: 'agents' }) });
+  }
   pi.registerCommand("agents", {
-    description: "Manage agents",
-    handler: async (_args, ctx) => { await showAgentsMenu(ctx); },
+    description: "Open agents or /agents manage for settings and agent types",
+    handler: async (args, ctx) => {
+      if (panel?.enabled && args.trim() !== 'manage') return panel.open({ dock: 'agents' });
+      await showAgentsMenu(ctx);
+    },
   });
 }

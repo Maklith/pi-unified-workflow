@@ -12,10 +12,12 @@
  * continue to import from `./todo.js`.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { WorkflowPanel } from '../../workflow-panel.ts';
+import { showDock } from '../../workflow-dock.ts';
 import { loadConfig, validateGuidanceFields } from "./config.ts";
-import { formatStatusLabel, t } from "./state/i18n-bridge.ts";
-import { selectTasksByStatus, selectTodoCounts, selectVisibleTasks } from "./state/selectors.ts";
+import { t } from "./state/i18n-bridge.ts";
+import { selectTasksByStatus } from "./state/selectors.ts";
 import { applyTaskMutation, changesState } from "./state/state-reducer.ts";
 import { commitState, getState, sid } from "./state/store.ts";
 import { prepareTodoArguments } from "./tool/normalize-params.ts";
@@ -23,20 +25,14 @@ import { buildToolResult } from "./tool/response-envelope.ts";
 import {
 	COMMAND_NAME,
 	ERR_REQUIRES_INTERACTIVE,
-	MSG_NO_TODOS,
 	STATE_ENTRY_TYPE,
 	type TaskMutationParams,
 	TOOL_LABEL,
 	TOOL_NAME,
 	TodoParamsSchema,
 } from "./tool/types.ts";
-import { formatCommandTaskLine, renderTodoCall, renderTodoResult } from "./view/format.ts";
-
-// English fallbacks for localized /todos section headers — the box-drawing
-// decoration is part of the localized string so translators can adjust spacing.
-const SECTION_PENDING = "── Pending ──";
-const SECTION_IN_PROGRESS = "── In Progress ──";
-const SECTION_COMPLETED = "── Completed ──";
+import { sanitizeTerminalText } from "./tool/sanitize.ts";
+import { renderTodoCall, renderTodoResult } from "./view/format.ts";
 
 // ---------------------------------------------------------------------------
 // Public re-exports — existing consumers (overlay, tests, index.ts) keep
@@ -67,7 +63,7 @@ export const DEFAULT_PROMPT_GUIDELINES: string[] = [
 	"Subject must be short and imperative (e.g. 'Research existing tool'); description is for long-form detail. activeForm is a present-continuous label shown while in_progress.",
 ];
 
-export function registerTodoTool(pi: ExtensionAPI): void {
+export function registerTodoTool(pi: ExtensionAPI, panel?: WorkflowPanel): void {
 	const guidance = validateGuidanceFields(loadConfig().guidance);
 	pi.registerTool({
 		name: TOOL_NAME,
@@ -95,7 +91,8 @@ export function registerTodoTool(pi: ExtensionAPI): void {
 		// IDs restart after clear and are local to a session. Only the result
 		// has the matching snapshot, so the call header uses the original args.
 		renderCall(args, theme, _context) {
-			return renderTodoCall(args, theme);
+			const title = renderTodoCall(args, theme);
+			return panel?.link(title, 'todos') ?? title;
 		},
 
 		renderResult(result, _opts, theme, context) {
@@ -108,43 +105,35 @@ export function registerTodoTool(pi: ExtensionAPI): void {
 // /todos slash command
 // ---------------------------------------------------------------------------
 
-export function registerTodosCommand(pi: ExtensionAPI): void {
-	pi.registerCommand(COMMAND_NAME, {
-		description: "Show all todos on the current branch, grouped by status",
-		handler: async (_args, ctx) => {
-			if (!ctx.hasUI) {
-				ctx.ui.notify(t("command.requires_interactive", ERR_REQUIRES_INTERACTIVE), "error");
-				return;
-			}
-			const state = getState(sid(ctx));
-			const visible = selectVisibleTasks(state);
-			if (visible.length === 0) {
-				ctx.ui.notify(t("command.no_todos", MSG_NO_TODOS), "info");
-				return;
-			}
-			const groups = selectTasksByStatus(state);
-			const counts = selectTodoCounts(state);
-
-			const header: string[] = [];
-			if (counts.completed > 0) header.push(`${counts.completed}/${counts.total} ${formatStatusLabel("completed")}`);
-			if (counts.inProgress > 0) header.push(`${counts.inProgress} ${formatStatusLabel("in_progress")}`);
-			if (counts.pending > 0) header.push(`${counts.pending} ${formatStatusLabel("pending")}`);
-
-			const lines: string[] = [header.join(" · ")];
-			if (groups.pending.length > 0) {
-				lines.push(t("command.section.pending", SECTION_PENDING));
-				for (const task of groups.pending) lines.push(formatCommandTaskLine(task, "○"));
-			}
-			if (groups.inProgress.length > 0) {
-				lines.push(t("command.section.in_progress", SECTION_IN_PROGRESS));
-				for (const task of groups.inProgress) lines.push(formatCommandTaskLine(task, "◐"));
-			}
-			if (groups.completed.length > 0) {
-				lines.push(t("command.section.completed", SECTION_COMPLETED));
-				for (const task of groups.completed) lines.push(formatCommandTaskLine(task, "✓"));
-			}
-
-			ctx.ui.notify(lines.join("\n"), "info");
-		},
-	});
+export function registerTodosCommand(pi: ExtensionAPI, panel?: WorkflowPanel): void {
+	const show = async (ctx: ExtensionContext, initial?: string) => {
+		const session = sid(ctx);
+		const zh = panel?.zh ?? false;
+		const labels = zh ? { pending: '待办', in_progress: '进行中', completed: '完成', deleted: '删除' }
+			: { pending: 'Pending', in_progress: 'Active', completed: 'Done', deleted: 'Deleted' };
+		await showDock(ctx.ui, {
+			title: zh ? '待办' : 'Todos', zh, initial,
+			items() {
+				const groups = selectTasksByStatus(getState(session));
+				return [...groups.inProgress, ...groups.pending, ...groups.completed].map(task => ({
+					id: String(task.id), status: labels[task.status], label: `#${task.id} ${task.subject}`,
+					detail: [task.subject, task.description, task.activeForm, task.owner && `${zh ? '负责人' : 'Owner'}  ${task.owner}`,
+						task.blockedBy?.length && `${zh ? '依赖' : 'Blocked by'}  ${task.blockedBy.map(id => `#${id}`).join(', ')}`,
+						task.metadata && JSON.stringify(task.metadata)].filter((value): value is string => !!value),
+				}));
+			},
+		});
+	};
+	if (panel) panel.docks.todos = show;
+	const open = async (ctx: ExtensionContext) => {
+		if (!ctx.hasUI) return ctx.ui.notify(t("command.requires_interactive", ERR_REQUIRES_INTERACTIVE), "error");
+		if (panel?.enabled) return panel.open({ dock: 'todos' });
+		if (ctx.mode === 'tui') return show(ctx);
+		ctx.ui.notify(getState(sid(ctx)).tasks.filter(task => task.status !== 'deleted')
+			.map(task => `#${task.id} [${task.status}] ${sanitizeTerminalText(task.subject)}`).join('\n') || 'No todos', 'info');
+	};
+	for (const name of ['todo', COMMAND_NAME]) {
+		pi.registerCommand(name, { description: 'Open todos', handler: (_, ctx) => open(ctx) });
+	}
+	pi.registerShortcut('alt+t', { description: 'Open todos', handler: open });
 }

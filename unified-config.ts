@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 export type UnifiedConfigScope = 'global' | 'project';
-export type UnifiedConfigSection = 'subagents' | 'todo' | 'askUserQuestion' | 'background' | 'scheduler';
+export type UnifiedConfigSection = 'panel' | 'subagents' | 'todo' | 'askUserQuestion' | 'background' | 'scheduler';
 export type JsonObject = Record<string, unknown>;
 
 function isObject(value: unknown): value is JsonObject {

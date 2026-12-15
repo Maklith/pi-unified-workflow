@@ -41,7 +41,7 @@ export function detectCycle(taskList: readonly Task[], taskId: number, newBlocke
 
 /**
  * Build the inverse adjacency map: for each task `T`, which other tasks list
- * `T` in their `blockedBy`. Consumed by `selectShowTaskIds` (overlay gating)
+ * `T` in their `blockedBy`. Used for dependency checks
  * and the `get` action's "blocks: #x, #y" suffix line.
  */
 export function deriveBlocks(taskList: readonly Task[]): Map<number, number[]> {

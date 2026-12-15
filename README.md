@@ -23,13 +23,39 @@ Pi loads the source directly from [extensions/index.ts](extensions/index.ts) wit
 | --- | --- |
 | Set or replace a goal | `/goal Investigate the export failure, run the tests, and report the result` |
 | View, resume, or clear a goal | `/goal`, `/goal-resume`, `/goal-clear` |
-| View and manage todos | `/todos` and the `todo` tool |
+| View and manage todos | `/todo` or `/todos` and the `todo` tool |
 | Choose from options | The agent calls `ask_user_question` for single-select, multi-select, or custom answers |
 | Run a background command | `/bg --name "Run tests" npm test` |
-| Inspect background jobs | `/tasks` opens the panel. `/jobs` lists jobs, `/logs <id>` shows output, and `/kill <id>` stops a job |
+| Inspect background jobs | `/bg` or `/tasks` opens the job list. `/jobs` lists jobs, `/logs <id>` shows output, and `/kill <id>` stops a job |
 | Schedule a reminder | Ask “Remind me to check the build in 30 minutes” and inspect schedules with `/cron list` |
 | Manage scheduled tasks | `/cron get <id>`, `/cron run <id>`, `/cron disable <id>`, `/cron enable <id>`, `/cron delete <id>` |
-| Manage subagents and workflows | Open `/agents` or use the `Agent` and `SubagentWorkflow` tools |
+| Manage subagents and workflows | Open `/agents` for runs, `/agents manage` for settings, or use the `Agent` and `SubagentWorkflow` tools |
+
+## Workflow panel
+
+One panel above the editor shows the goal, todo progress, background jobs, next schedule and agents. The heading highlights open questions, failures and pauses. It hides when empty and follows the Pi theme.
+
+```text
+Workflow  ·  ━━────── 1/3  ·  Jobs 1  ·  Runs 1              Click to view
+│ Goal   Prepare the release                                         /goal
+│ Now    Verify the terminal layout                                 /todos
+│ Next   Update the docs
+│ Jobs   1 running  ·  Regression tests                             Shift↓
+└ Agent  running  Review  Check the changes                            12s
+```
+
+- `/workflow` toggles the view until reload or session change. `/workflow compact` shows the summary and one priority row. `/workflow full` restores the adaptive list. Expand Pi tool output to see more rows in full mode.
+- In Pi fullscreen mode, click a todo, job or agent row, a count in the heading, or the corresponding tool card title to open the list. Clicking a todo or agent row selects that item. In regular mode the terminal handles the mouse.
+- Use `↑` and `↓` to select a row. Click the row or press `Enter` to inspect it. Press `Esc` to return to the list and again to close. The list also has clickable controls and supports the mouse wheel.
+- Set `panel.mode` to `full` (default) or `compact`. `panel.language` accepts `zh`, `en` or `auto` (default, Chinese for a Chinese system locale and English otherwise). Run `/reload` after changing settings.
+
+| Window | Command | Default shortcut | Inside the window |
+| --- | --- | --- | --- |
+| Todos | `/todo`, `/todos` | `Alt+T` | Inspect details and dependencies. `Ctrl+Shift+T` collapses the panel's todo rows. |
+| Background jobs | `/bg`, `/tasks`, `/bg-tasks` | `Shift+↓` | `h` toggles history. Open a job for logs and use `i` for task information. `/bg <command>` still starts a job. |
+| Agents and workflows | `/agents` | `Alt+A` | Open a conversation or workflow. Use `m` or `/agents manage` for management. Completed conversations remain available while Pi retains the session. |
+
+With the run list enabled and runs visible, `↓` in an empty editor opens the agents window. Use `/cron list` for schedules.
 
 ## Session goals
 
@@ -48,7 +74,7 @@ Background output is written to `.pi/tasks/` in the working directory. Completio
 
 `bg_delegate` defaults to `autoDeliver: "never"`. Retrieve its result with `bg_result`. `when_small` and `always` may attach verified answers up to 48 KiB. For larger answers, `always` attaches only an artifact reference, size, and SHA-256.
 
-The footer shows the next pending schedule for the current session. A scheduler in `standby` is read-only and refreshes its store when it takes over. Manual runs require an active scheduler and an enabled, idle task. Scheduled subagents respect the background concurrency limit, skip ticks while queued or running, and do not replay interrupted one-shot runs.
+The workflow panel shows the next pending schedule for the current session. A scheduler in `standby` is read-only and refreshes its store when it takes over. Manual runs require an active scheduler and an enabled, idle task. Scheduled subagents respect the background concurrency limit, skip ticks while queued or running, and do not replay interrupted one-shot runs.
 
 Workflow tools include concise inline help. `workflowToolExposure` supports `inline` and `deferred`. The retired `skill` value falls back to `inline`. This package does not include the `workflow-authoring` skill.
 
@@ -62,6 +88,7 @@ Global settings are read from `<agentDir>/pi-unified-workflow.json`. `<agentDir>
 
 ```json
 {
+  "panel": { "mode": "full", "language": "auto" },
   "subagents": { "widgetMode": "all", "maxConcurrent": 4 },
   "todo": { "maxWidgetLines": 12 },
   "askUserQuestion": { "collapseKey": "ctrl+]", "notesKey": "n" },
@@ -94,6 +121,7 @@ If the tests report `Set PI_SDK_PATH`, set `PI_SDK_PATH` to the absolute path of
 | --- | --- |
 | [extensions/session-goal.ts](extensions/session-goal.ts) | Goal panel, persistence, and automatic continuation |
 | [coordination.ts](coordination.ts), [work-adapters.ts](work-adapters.ts) | Coordinate external work and session idleness |
+| [workflow-panel.ts](workflow-panel.ts), [workflow-render.ts](workflow-render.ts) | Manage panel state, layout and agent navigation |
 | [unified-config.ts](unified-config.ts), [config-trust.ts](config-trust.ts) | Read, write, and merge settings and enforce project trust |
 | [vendor/](vendor/) | Locally adapted upstream source, locales, package metadata, and license information |
 

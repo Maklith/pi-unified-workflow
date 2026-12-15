@@ -3,6 +3,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { type ExternalWork, runIfExternalWorkClear } from '../coordination.ts';
+import type { WorkflowPanel } from '../workflow-panel.ts';
 import { workflowAgentDir, writePrivateJson } from '../unified-config.ts';
 
 const WAKE = 'pi-unified-session-goal';
@@ -42,7 +43,7 @@ function restoreGoal(ctx: ExtensionContext, file: string | undefined): Goal | un
   return { id: saved.id, text: saved.text, paused: saved.paused };
 }
 
-export default function sessionGoal(pi: ExtensionAPI, work: ExternalWork): void {
+export default function sessionGoal(pi: ExtensionAPI, work: ExternalWork, panel?: WorkflowPanel): void {
   let session: ExtensionContext | undefined;
   let file: string | undefined;
   let goal: Goal | undefined;
@@ -50,6 +51,7 @@ export default function sessionGoal(pi: ExtensionAPI, work: ExternalWork): void 
   let wake: ReturnType<typeof setImmediate> | undefined;
 
   function updateWidget(): void {
+    if (panel?.enabled) return panel.set('goal', goal);
     session?.ui.setWidget(WAKE, goal ? [goal.paused ? 'Goal (paused)' : 'Goal', `└─ ${goal.text}`, ''] : undefined,
       { placement: 'aboveEditor' });
   }

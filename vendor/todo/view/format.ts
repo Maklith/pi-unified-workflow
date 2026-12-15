@@ -44,59 +44,6 @@ export const ACTION_GLYPH: Record<TaskAction, string> = {
 	clear: "∅",
 };
 
-/**
- * Glyph for the persistent overlay's per-task row. Differs from `STATUS_GLYPH`
- * for `completed` (`✓` vs `●`) and `deleted` (`✗` vs `⊘`) because the
- * overlay caller never renders a `deleted` row but uses `✗` in its
- * error-toned palette.
- */
-export function overlayStatusGlyph(status: TaskStatus, theme: Theme): string {
-	switch (status) {
-		case "pending":
-			return theme.fg("dim", "○");
-		case "in_progress":
-			return theme.fg("warning", "◐");
-		case "completed":
-			return theme.fg("success", "✓");
-		case "deleted":
-			return theme.fg("error", "✗");
-	}
-}
-
-/**
- * Format a single task row for the persistent overlay. The subject color
- * reflects task state while IDs and supporting metadata stay visually quiet.
- */
-export function formatOverlayTaskLine(t: Task, theme: Theme, showId: boolean): string {
-	const glyph = overlayStatusGlyph(t.status, theme);
-	const subjectColor =
-		t.status === "in_progress" ? "accent" : t.status === "completed" || t.status === "deleted" ? "muted" : "text";
-	let subject = theme.fg(subjectColor, sanitizeTerminalText(t.subject));
-	if (t.status === "completed" || t.status === "deleted") {
-		subject = theme.strikethrough(subject);
-	}
-	let line = `${glyph}`;
-	if (showId) line += ` ${theme.fg("dim", `#${t.id}`)}`;
-	line += ` ${subject}`;
-	if (t.status === "in_progress" && t.activeForm) {
-		line += ` ${theme.fg("muted", `(${sanitizeTerminalText(t.activeForm)})`)}`;
-	}
-	if (t.blockedBy && t.blockedBy.length > 0) {
-		line += ` ${theme.fg("muted", `⛓ ${t.blockedBy.map((id) => `#${id}`).join(",")}`)}`;
-	}
-	return line;
-}
-
-/**
- * Format a single task line for the `/todos` slash command (no glyph color,
- * indented bullet prefix).
- */
-export function formatCommandTaskLine(t: Task, glyph: string): string {
-	const form = t.status === "in_progress" && t.activeForm ? ` (${sanitizeTerminalText(t.activeForm)})` : "";
-	const block = t.blockedBy?.length ? `    ⛓ ${t.blockedBy.map((id) => `#${id}`).join(",")}` : "";
-	return `  ${glyph} #${t.id} ${sanitizeTerminalText(t.subject)}${form}${block}`;
-}
-
 // ---------------------------------------------------------------------------
 // Tool render hooks — wrapped so `todo.ts` becomes a thin call-site.
 // ---------------------------------------------------------------------------

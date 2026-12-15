@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describeToolError } from '@amaster.ai/pi-shared';
 import { isProjectTrusted, loadPiSettings, resolveHome } from '@amaster.ai/pi-shared/settings';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { WorkflowPanel } from '../../../workflow-panel.ts';
 import type { ExternalWork } from '../../../coordination.ts';
 import { loadUnifiedConfigSection } from '../../../unified-config.ts';
 import { SchedulerDispatchWorkAdapter } from '../../../work-adapters.ts';
@@ -65,6 +66,7 @@ export default function taskSchedulerExtension(
   pi: ExtensionAPI,
   injectedConfig?: PiSchedulerExtensionConfig,
   externalWork?: ExternalWork,
+  panel?: WorkflowPanel,
 ): void {
   let scheduler: TaskScheduler | undefined;
   let ownsScheduler = false;
@@ -76,19 +78,24 @@ export default function taskSchedulerExtension(
     dispatchWork.finish(ctx.sessionManager.getSessionId());
   });
 
+  function showSchedule(ctx: import('@earendil-works/pi-coding-agent').ExtensionContext, value?: string) {
+    if (panel?.enabled) panel.set('schedule', value);
+    else ctx.ui.setStatus(STATUS_KEY, value);
+  }
+
   async function refreshFooter(ctx: import('@earendil-works/pi-coding-agent').ExtensionContext): Promise<void> {
     const activeScheduler = scheduler;
     if (!activeScheduler) return;
     if (!activeScheduler.isActive()) {
-      ctx.ui.setStatus(STATUS_KEY, 'scheduler: standby');
+      showSchedule(ctx, 'scheduler: standby');
       return;
     }
     try {
       const tasks = await activeScheduler.list({ sessionId: ctx.sessionManager.getSessionId() });
       if (scheduler !== activeScheduler || !activeScheduler.isActive()) return;
-      ctx.ui.setStatus(STATUS_KEY, formatSchedulerFooter(tasks));
+      showSchedule(ctx, formatSchedulerFooter(tasks));
     } catch {
-      ctx.ui.setStatus(STATUS_KEY, 'scheduler: unavailable');
+      if (scheduler === activeScheduler) showSchedule(ctx, 'scheduler: unavailable');
     }
   }
 
@@ -162,7 +169,7 @@ export default function taskSchedulerExtension(
       const failure = describeToolError('Initialize scheduler', error);
       console.error(`[pi-task-scheduler] ${failure.errorCategory}: ${failure.error}`);
       ctx.ui.notify(failure.error, 'error');
-      ctx.ui.setStatus(STATUS_KEY, 'scheduler: unavailable');
+      showSchedule(ctx, 'scheduler: unavailable');
     }
   });
 

@@ -3,7 +3,7 @@
  * it except Settings (`settings-menu.ts`), Workflows (`workflow-menu.ts`) and
  * Scheduled jobs (`schedule-menu.ts`), which it opens.
  *
- * Running agents, agent types with their detail page (eject, disable,
+ * Agent types with their detail page (eject, disable,
  * enable), and the create wizards. The session state these read lives in
  * `index.ts` and comes in through `AgentsMenuDeps`.
  */
@@ -19,12 +19,9 @@ import { BUILTIN_TOOL_NAMES, getAgentConfig, getAllTypes } from "../agent-types.
 import type { ModelRegistry } from "../model-resolver.js";
 import { packageNameForPath } from "../package-resources.js";
 import type { SubagentScheduler } from "../schedule.js";
-import { type AgentConfig, type AgentRecord, THINKING_LEVELS } from "../types.js";
+import { type AgentConfig, THINKING_LEVELS } from "../types.js";
 import { isWorktreeIsolationEnabled } from "../worktree.js";
-import { agentTree } from "./agent-tree.js";
-import { formatDuration, getDisplayName } from "./agent-widget.js";
 import { showSchedulesMenu } from "./schedule-menu.js";
-import { selectItem } from "./select-item.js";
 import { showWorkflowsMenu, type WorkflowMenuDeps } from "./workflow-menu.js";
 
 export interface AgentsMenuDeps {
@@ -36,13 +33,11 @@ export interface AgentsMenuDeps {
   isWorkflowsEnabled(): boolean;
   reloadCustomAgents(): void;
   getModelLabel(type: string, registry?: ModelRegistry): string;
-  /** The conversation overlay, shared with the Workflows page. */
-  viewAgentConversation(ctx: ExtensionCommandContext, record: AgentRecord): Promise<void>;
   showSettings(ctx: ExtensionCommandContext): Promise<void>;
 }
 
 export function createAgentsMenu(deps: AgentsMenuDeps): { showAgentsMenu(ctx: ExtensionCommandContext): Promise<void> } {
-  const { pi, manager, scheduler, workflowMenuDeps, isWorkflowsEnabled, reloadCustomAgents, getModelLabel, viewAgentConversation, showSettings } = deps;
+  const { pi, manager, scheduler, workflowMenuDeps, isWorkflowsEnabled, reloadCustomAgents, getModelLabel, showSettings } = deps;
 
   async function showAgentsMenu(ctx: ExtensionCommandContext) {
     reloadCustomAgents();
@@ -50,12 +45,6 @@ export function createAgentsMenu(deps: AgentsMenuDeps): { showAgentsMenu(ctx: Ex
 
     // Each row pairs its label with the value the menu dispatches on.
     const items: { value: string; label: string }[] = [];
-    const agents = runningAgentsRoster().map(row => row.record);
-    if (agents.length > 0) {
-      const running = agents.filter(a => a.status === "running" || a.status === "queued").length;
-      const done = agents.filter(a => a.status === "completed" || a.status === "steered").length;
-      items.push({ value: "running", label: `Running agents (${agents.length}) — ${running} running, ${done} done` });
-    }
     if (allNames.length > 0) {
       items.push({ value: "types", label: `Agent types (${allNames.length})` });
     }
@@ -71,7 +60,7 @@ export function createAgentsMenu(deps: AgentsMenuDeps): { showAgentsMenu(ctx: Ex
     items.push({ value: "create", label: "Create new agent" });
     items.push({ value: "settings", label: "Settings" });
 
-    const noAgentsMsg = allNames.length === 0 && agents.length === 0
+    const noAgentsMsg = allNames.length === 0 && manager.listAgents().length === 0
       ? "No agents found. Create specialized subagents that can be delegated to.\n\n" +
         "Each subagent has its own context window, custom system prompt, and specific tools.\n\n" +
         "Try creating: Code Reviewer, Security Auditor, Test Writer, or Documentation Writer.\n\n"
@@ -85,10 +74,7 @@ export function createAgentsMenu(deps: AgentsMenuDeps): { showAgentsMenu(ctx: Ex
     const choice = items.find(item => item.label === label)?.value;
     if (!choice) return;
 
-    if (choice === "running") {
-      await showRunningAgents(ctx);
-      await showAgentsMenu(ctx);
-    } else if (choice === "types") {
+    if (choice === "types") {
       await showAllAgentsList(ctx);
       await showAgentsMenu(ctx);
     } else if (choice === "schedules") {
@@ -170,39 +156,6 @@ export function createAgentsMenu(deps: AgentsMenuDeps): { showAgentsMenu(ctx: Ex
       await showAgentDetail(ctx, selected);
       await showAllAgentsList(ctx);
     }
-  }
-
-  /**
-   * The session's agents plus their nested children, as a tree (newest
-   * top-level first). Nested children are listed here as in FleetView: this
-   * list keeps finished agents until eviction, so it is where a finished child
-   * stays reachable. Workflow agents stay in the workflow inspector.
-   */
-  function runningAgentsRoster() {
-    return agentTree(manager.listAgents().filter(a => a.workflowId === undefined));
-  }
-
-  async function showRunningAgents(ctx: ExtensionCommandContext) {
-    const rows = runningAgentsRoster();
-    if (rows.length === 0) {
-      ctx.ui.notify("No agents.", "info");
-      return;
-    }
-
-    // Numbered + item-paired. Two same-type agents spawned together with the
-    // same description render identically here, and resolving the choice by
-    // string match would open whichever came first.
-    const row = await selectItem(ctx.ui, "Running agents", rows, ({ record: a, prefix }) => {
-      const dn = getDisplayName(a.type);
-      const dur = formatDuration(a.startedAt, a.completedAt);
-      return `${prefix}${dn} (${a.description}) · ${a.toolUses} tools · ${a.status} · ${dur}`;
-    });
-    if (!row) return;
-    const record = row.record;
-
-    await viewAgentConversation(ctx, record);
-    // Back-navigation: re-show the list
-    await showRunningAgents(ctx);
   }
 
   async function showAgentDetail(ctx: ExtensionCommandContext, name: string) {

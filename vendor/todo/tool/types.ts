@@ -26,7 +26,6 @@ export const STATE_ENTRY_TYPE = "rpiv-todo-state";
 // ---------------------------------------------------------------------------
 
 export const ERR_REQUIRES_INTERACTIVE = "/todos requires interactive mode";
-export const MSG_NO_TODOS = "No todos yet. Ask the agent to add some!";
 
 // ---------------------------------------------------------------------------
 // Public domain types

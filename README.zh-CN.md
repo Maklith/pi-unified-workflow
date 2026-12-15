@@ -23,13 +23,39 @@ Pi 从 [extensions/index.ts](extensions/index.ts) 加载源码，无需构建。
 | --- | --- |
 | 设置或替换目标 | `/goal 修复导出失败的问题，运行测试并汇报结果` |
 | 查看、恢复、清除目标 | `/goal`、`/goal-resume`、`/goal-clear` |
-| 查看待办清单 | `/todos`，由 `todo` 工具维护任务、状态和依赖 |
+| 查看待办清单 | `/todo` 或 `/todos`，由 `todo` 工具维护任务、状态和依赖 |
 | 在选项中作出选择 | 代理调用 `ask_user_question`，支持单选、多选和自定义回答 |
 | 后台执行命令 | `/bg --name "Run tests" npm test` |
-| 管理后台任务 | `/tasks` 打开面板，`/jobs` 列出任务，`/logs <id>` 查看输出，`/kill <id>` 停止任务 |
+| 管理后台任务 | `/bg` 或 `/tasks` 打开任务列表，`/jobs` 列出任务，`/logs <id>` 查看输出，`/kill <id>` 停止任务 |
 | 定时发送提示 | 例如请代理“30 分钟后提醒我检查构建”，用 `/cron list` 查看计划 |
 | 管理定时任务 | `/cron get <id>`、`/cron run <id>`、`/cron disable <id>`、`/cron enable <id>`、`/cron delete <id>` |
-| 查看子代理和工作流 | `/agents` 打开管理界面，工具为 `Agent` 和 `SubagentWorkflow` |
+| 查看子代理和工作流 | `/agents` 查看运行记录，`/agents manage` 打开管理界面，工具为 `Agent` 和 `SubagentWorkflow` |
+
+## 工作流面板
+
+编辑器上方的面板集中显示目标、待办进度、后台任务、下一次计划和代理。标题行优先提示待回答问题、失败和暂停。面板跟随 Pi 主题，无内容时自动隐藏。
+
+```text
+工作流  ·  ━━────── 1/3  ·  后台 1  ·  代理与流程 1             单击查看
+│ 目标  准备发布                                                    /goal
+│ 当前  验证终端布局                                               /todos
+│ 待办  更新文档
+│ 后台  1 运行  ·  回归测试                                        Shift↓
+└ 代理  运行  Review  检查变更                                        12s
+```
+
+- `/workflow` 切换视图，直到重载或切换会话。`/workflow compact` 只显示摘要和一行优先事项。`/workflow full` 恢复自适应列表，展开 Pi 工具输出可查看更多行。
+- Pi 全屏模式下，单击待办、后台或代理行、标题栏对应计数或聊天中对应工具卡片的标题，即可打开列表。点击待办或代理行时会选中该项。普通模式下，鼠标由终端接管。
+- 用 `↑`、`↓` 选择，单击列表行或按 `Enter` 查看详情。按 `Esc` 返回列表，再按一次关闭。列表也支持滚轮和可点击的操作栏。
+- `panel.mode` 可设为 `full`（默认）或 `compact`。`panel.language` 可设为 `zh`、`en` 或 `auto`（默认，中文系统环境显示中文，其他环境显示英文）。修改配置后执行 `/reload`。
+
+| 窗口 | 命令 | 默认快捷键 | 常用操作 |
+| --- | --- | --- | --- |
+| 待办 | `/todo`、`/todos` | `Alt+T` | 查看任务详情和依赖。`Ctrl+Shift+T` 折叠面板里的待办行。 |
+| 后台任务 | `/bg`、`/tasks`、`/bg-tasks` | `Shift+↓` | 按 `h` 切换历史，进入任务查看日志，按 `i` 查看任务信息。`/bg <command>` 仍用于启动任务。 |
+| 代理与工作流 | `/agents` | `Alt+A` | 进入对话或工作流，按 `m` 或执行 `/agents manage` 打开管理菜单。Pi 保留会话期间可查看已完成的代理对话。 |
+
+启用运行列表且有记录显示时，在空输入框按 `↓` 也能打开代理窗口。定时计划仍用 `/cron list` 查看。
 
 ## Goal 的保存和自动继续
 
@@ -48,7 +74,7 @@ Pi 从 [extensions/index.ts](extensions/index.ts) 加载源码，无需构建。
 
 `bg_delegate` 的 `autoDeliver` 默认为 `never`，通过 `bg_result` 获取结果。`when_small` 和 `always` 可附带不超过 48 KiB 的已验证回答。超出时 `always` 只附文件引用、大小及 SHA-256。
 
-页脚显示本会话最近一次待执行的计划。处于 `standby` 的调度器只读，接管后会重新读取存储。手动触发要求调度器活动、任务已启用且空闲。定时子代理遵守后台并发限制，排队或运行期间跳过重复触发，中断的一次性任务不会自动重放。
+工作流面板显示本会话最近一次待执行的计划。处于 `standby` 的调度器只读，接管后会重新读取存储。手动触发要求调度器活动、任务已启用且空闲。定时子代理遵守后台并发限制，排队或运行期间跳过重复触发，中断的一次性任务不会自动重放。
 
 工作流工具提供简短内联帮助。`workflowToolExposure` 支持 `inline` 和 `deferred`，旧值 `skill` 回退到 `inline`。本插件未附带 `workflow-authoring` 技能。
 
@@ -62,6 +88,7 @@ Pi 从 [extensions/index.ts](extensions/index.ts) 加载源码，无需构建。
 
 ```json
 {
+  "panel": { "mode": "full", "language": "auto" },
   "subagents": { "widgetMode": "all", "maxConcurrent": 4 },
   "todo": { "maxWidgetLines": 12 },
   "askUserQuestion": { "collapseKey": "ctrl+]", "notesKey": "n" },
@@ -94,6 +121,7 @@ npm run test:lazy-load
 | --- | --- |
 | [extensions/session-goal.ts](extensions/session-goal.ts) | 目标面板、存储及自动继续 |
 | [coordination.ts](coordination.ts)、[work-adapters.ts](work-adapters.ts) | 协调会话中的外部任务与空闲状态 |
+| [workflow-panel.ts](workflow-panel.ts)、[workflow-render.ts](workflow-render.ts) | 管理面板状态、布局和代理导航 |
 | [unified-config.ts](unified-config.ts)、[config-trust.ts](config-trust.ts) | 配置读写、合并和项目信任 |
 | [vendor/](vendor/) | 经本地适配的上游源码、语言资源、包元数据和许可信息 |
 

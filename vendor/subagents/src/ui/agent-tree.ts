@@ -1,9 +1,7 @@
 /**
  * agent-tree.ts — Nested subagents laid out under their parent.
  *
- * Shared by the two surfaces that list nested children — FleetView and
- * `/agents → Running agents` — so both draw the same tree. Every other
- * user-facing surface filters on `isTopLevelAgent`.
+ * The workflow panel and agents window share the same tree layout.
  */
 
 import type { AgentRecord } from "../types.js";

@@ -33,9 +33,41 @@ test('unified extension starts and lazily imports the background task manager', 
   assert.deepEqual([...extension.tools.keys()].filter((name) => /(?:^|_)goal(?:_|$)/.test(name)).sort(), ['goal_done', 'goal_resume', 'goal_set']);
   assert.deepEqual(extension.tools.get('goal_resume').definition.parameters.properties, {});
   assert.deepEqual(extension.tools.get('goal_set').definition.parameters.required, ['text']);
+  assert.ok(extension.commands.has('workflow'));
+  const agent = extension.tools.get('Agent').definition;
+  const theme = { fg: (_, s) => s, bold: s => s };
+  const context = { state: {} };
+  const title = agent.renderCall({ description: 'Agent preview' }, theme, context);
+  const card = agent.renderResult({ content: [], details: { status: 'background', agentId: 'preview-id' } }, {}, theme, context);
+  assert.equal(context.state.agentId, 'preview-id');
+  for (const component of [title, card]) {
+    assert.equal(typeof component.handleMouse, 'function');
+    // History without a retained live session falls through to Pi's expand gesture.
+    assert.equal(component.handleMouse({ type: 'click', button: 'left' }), undefined);
+  }
   const workflow = extension.tools.get('SubagentWorkflow');
   assert.ok(workflow, 'removing the skill must not remove the workflow tool');
   assert.doesNotMatch(workflow.definition.description, /workflow-authoring|SKILL\.md/);
+});
+
+test('unified panel handles narrow terminals, session changes and agent navigation', {
+  skip: !sdkEntry && 'Set PI_SDK_PATH to the installed Pi SDK dist/index.js',
+}, async () => {
+  const sdk = path.dirname(path.resolve(sdkEntry));
+  const { loadExtensions } = await import(pathToFileURL(path.join(sdk, 'core/extensions/loader.js')).href);
+  const result = await loadExtensions([path.join(packageRoot, 'test/fixtures/workflow-panel.ts')], process.cwd());
+  assert.deepEqual(result.errors, []);
+  await result.extensions[0].commands.get('test-panel').handler('');
+});
+
+test('real Pi session merges scheduler, jobs, todos and goals across reload', {
+  skip: !sdkEntry && 'Set PI_SDK_PATH to the installed Pi SDK dist/index.js',
+}, async t => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'pi-panel-session-'));
+  t.after(() => rm(cwd, { recursive: true, force: true, maxRetries: 5 }));
+  const env = { ...process.env, PI_CODING_AGENT_DIR: cwd, PI_BG_DISABLE_UPDATE_CHECK: '1', PI_OFFLINE: '1' };
+  await promisify(execFile)(process.execPath, [path.join(packageRoot, 'test/fixtures/panel-session.mjs'),
+    path.resolve(sdkEntry), path.join(packageRoot, 'extensions/index.ts')], { cwd, env, timeout: 25000 });
 });
 
 test('Pi restores the goal on reload and across processes, but not after clear', {

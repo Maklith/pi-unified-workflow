@@ -4,10 +4,12 @@ import { formatSize } from '@earendil-works/pi-coding-agent';
 import {
   matchesKey,
   truncateToWidth,
-  visibleWidth,
+  isKeyRelease,
+  type TuiMouseEvent,
   type Component,
   type TUI,
 } from '@earendil-works/pi-tui';
+import { DockFrame, dockButtons } from '../../../../workflow-dock.ts';
 import {
   boundedRead,
   compactWhitespace,
@@ -30,12 +32,7 @@ const STATUS_INTERVAL_MS = 1000;
 // this is a UI-only read; a local 128KiB tail read per second is negligible and
 // gives thousands of lines of scrollback when the user pauses the live tail.
 const DETAIL_TAIL_BYTES = 128 * 1024;
-const LIST_VISIBLE_ROWS = 14;
-const DETAIL_VISIBLE_OUTPUT_LINES = 12;
-const LIGHT_BLUE_BG = '\x1b[48;2;183;223;255m';
-const LIGHT_BLUE_FG = '\x1b[38;2;11;70;110m';
-const LIGHT_BLUE_BORDER = '\x1b[38;2;83;160;215m';
-const ANSI_RESET = '\x1b[0m';
+
 
 function formatTime(timestamp: number): string {
   return new Date(timestamp).toLocaleTimeString();
@@ -65,17 +62,6 @@ function toOutputLines(content: string): string[] {
     .filter((line, index, array) => line.length > 0 || index < array.length - 1);
 }
 
-function padAnsi(value: string, width: number): string {
-  return value + ' '.repeat(Math.max(0, width - visibleWidth(value)));
-}
-
-function lightBlue(value: string): string {
-  return `${LIGHT_BLUE_BG}${LIGHT_BLUE_FG}${value}${ANSI_RESET}`;
-}
-
-function blueBorder(value: string): string {
-  return `${LIGHT_BLUE_BORDER}${value}${ANSI_RESET}`;
-}
 
 function statusLabel(status: BgTaskSnapshot['status']): string {
   if (status === 'completed') return 'done';
@@ -196,6 +182,7 @@ export interface StopAllResult {
 }
 
 export interface TaskManagerOptions {
+  zh?: boolean;
   initialTaskId?: string;
   getTasks: () => BgTask[];
   stopTask: (task: BgTask) => Promise<void>;
@@ -203,7 +190,6 @@ export interface TaskManagerOptions {
   rerunTask: (task: BgTask) => Promise<BgTask>;
   showOutputPath: (task: BgTask) => void;
   markSeen: (taskId: string) => void;
-  markFinishedSeen: (taskIds: string[]) => void;
   isSeen: (taskId: string) => boolean;
 }
 
@@ -225,6 +211,11 @@ export class BackgroundTasksManager implements Component {
   private readonly lastBytesByTask = new Map<string, number>();
   private readonly recentActivityByTask = new Map<string, { delta: number; timestamp: number }>();
   private refreshTimer: NodeJS.Timeout;
+  private readonly frame: DockFrame;
+  private get listRows() { return Math.max(1, this.frame.rows - Number(!!this.actionMessage)); }
+  private get logRows() { return Math.max(1, this.listRows - 1); }
+  private selectedId?: string;
+  private infoScroll?: number;
 
   constructor(
     private readonly tui: Pick<TUI, 'requestRender'>,
@@ -232,6 +223,7 @@ export class BackgroundTasksManager implements Component {
     private readonly done: (result: TaskManagerResult) => void,
     private readonly options: TaskManagerOptions,
   ) {
+    this.frame = new DockFrame(tui, options.zh);
     if (options.initialTaskId) {
       this.detailTaskId = options.initialTaskId;
       this.mode = 'detail';
@@ -257,11 +249,24 @@ export class BackgroundTasksManager implements Component {
     this.tui.requestRender();
   }
 
+  handleMouse(event: TuiMouseEvent) {
+    return this.frame.mouse(event, data => this.handleInput(data), id => {
+      const index = this.currentTasks().findIndex(task => task.id === id);
+      if (index < 0) return;
+      this.confirmStopAllArmed = false;
+      this.selectedId = id;
+      this.selectedIndex = index;
+      this.openDetail(id);
+    });
+  }
+
   handleInput(data: string): void {
+    if (isKeyRelease(data)) return;
     const stopAllKey = data === 'a' || data === 'A' || data === 'K';
     if (!stopAllKey) this.confirmStopAllArmed = false;
     this.actionMessage = undefined;
 
+    if (this.mode === 'detail' && matchesKey(data, 'escape')) return this.handleDetailInput('\x1b[D');
     if (
       matchesKey(data, 'escape') ||
       data === 'q' ||
@@ -281,7 +286,7 @@ export class BackgroundTasksManager implements Component {
   }
 
   render(width: number): string[] {
-    const boxWidth = Math.max(2, Math.min(width, 118));
+    const boxWidth = Math.max(1, width);
     return this.mode === 'detail' ? this.renderDetail(boxWidth) : this.renderList(boxWidth);
   }
 
@@ -291,8 +296,8 @@ export class BackgroundTasksManager implements Component {
 
   private handleListInput(data: string): void {
     const tasks = this.currentTasks();
+    this.followSelection(tasks);
     if (tasks.length === 0) {
-      if (matchesKey(data, 'return')) this.close();
       if (data === 'h' || data === 'H') {
         this.showHistory = !this.showHistory;
         this.tui.requestRender();
@@ -312,13 +317,13 @@ export class BackgroundTasksManager implements Component {
       return;
     }
     if (matchesKey(data, 'pageUp')) {
-      this.selectedIndex = Math.max(0, this.selectedIndex - LIST_VISIBLE_ROWS);
+      this.selectedIndex = Math.max(0, this.selectedIndex - this.listRows);
       this.ensureSelectionVisible();
       this.tui.requestRender();
       return;
     }
     if (matchesKey(data, 'pageDown')) {
-      this.selectedIndex = Math.min(tasks.length - 1, this.selectedIndex + LIST_VISIBLE_ROWS);
+      this.selectedIndex = Math.min(tasks.length - 1, this.selectedIndex + this.listRows);
       this.ensureSelectionVisible();
       this.tui.requestRender();
       return;
@@ -351,6 +356,7 @@ export class BackgroundTasksManager implements Component {
     if (data === 'h' || data === 'H') {
       this.showHistory = !this.showHistory;
       this.selectedIndex = 0;
+      this.selectedId = undefined;
       this.listScroll = 0;
       this.tui.requestRender();
     }
@@ -358,6 +364,11 @@ export class BackgroundTasksManager implements Component {
 
   private handleDetailInput(data: string): void {
     const task = this.detailTask();
+    if (data === 'i') {
+      this.infoScroll = this.infoScroll === undefined ? 0 : undefined;
+      this.tui.requestRender();
+      return;
+    }
     if (matchesKey(data, 'left')) {
       this.mode = 'list';
       this.detailTaskId = undefined;
@@ -373,11 +384,11 @@ export class BackgroundTasksManager implements Component {
       return;
     }
     if (matchesKey(data, 'pageUp')) {
-      this.scrollDetail(-DETAIL_VISIBLE_OUTPUT_LINES);
+      this.scrollDetail(-this.logRows);
       return;
     }
     if (matchesKey(data, 'pageDown')) {
-      this.scrollDetail(DETAIL_VISIBLE_OUTPUT_LINES);
+      this.scrollDetail(this.logRows);
       return;
     }
     if (data === 'r') {
@@ -422,6 +433,7 @@ export class BackgroundTasksManager implements Component {
   private openDetail(taskId: string): void {
     this.detailTaskId = taskId;
     this.mode = 'detail';
+    this.infoScroll = undefined;
     this.detailLines = [];
     this.detailFollow = true;
     this.detailScrollTop = 0;
@@ -431,10 +443,17 @@ export class BackgroundTasksManager implements Component {
     this.tui.requestRender();
   }
 
+  private followSelection(tasks: BgTask[]): void {
+    const index = tasks.findIndex(t => t.id === this.selectedId);
+    if (index >= 0) this.selectedIndex = index;
+    this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, tasks.length - 1));
+  }
+
   private ensureSelectionVisible(): void {
+    this.selectedId = this.currentTasks()[this.selectedIndex]?.id;
     if (this.selectedIndex < this.listScroll) this.listScroll = this.selectedIndex;
-    if (this.selectedIndex >= this.listScroll + LIST_VISIBLE_ROWS)
-      this.listScroll = this.selectedIndex - LIST_VISIBLE_ROWS + 1;
+    if (this.selectedIndex >= this.listScroll + this.listRows)
+      this.listScroll = this.selectedIndex - this.listRows + 1;
   }
 
   private async stopTaskFromUi(task: BgTask): Promise<void> {
@@ -510,7 +529,12 @@ export class BackgroundTasksManager implements Component {
 
   /** Scroll the detail output window. Scrolling up pauses the live tail; reaching the bottom resumes it. */
   private scrollDetail(delta: number): void {
-    const maxTop = Math.max(0, this.detailLines.length - DETAIL_VISIBLE_OUTPUT_LINES);
+    if (this.infoScroll !== undefined) {
+      this.infoScroll = Math.max(0, this.infoScroll + delta);
+      this.tui.requestRender();
+      return;
+    }
+    const maxTop = Math.max(0, this.detailLines.length - this.logRows);
     if (maxTop === 0) return;
     if (this.detailFollow) {
       this.detailFollow = false;
@@ -541,6 +565,7 @@ export class BackgroundTasksManager implements Component {
         return;
       }
       const read = await boundedRead(task.outputAbsPath, DETAIL_TAIL_BYTES, true);
+      if (task.id !== this.detailTaskId || !this.detailFollow) return;
       this.detailLines = toOutputLines(read.content);
       this.tailBytesRead = read.bytesRead;
       this.tailTotalBytes = read.totalBytes;
@@ -567,33 +592,9 @@ export class BackgroundTasksManager implements Component {
     return '';
   }
 
-  private frame(
-    title: string,
-    subtitle: string,
-    body: string[],
-    footer: string,
-    width: number,
-  ): string[] {
-    const inner = Math.max(1, width - 2);
-    const top = blueBorder(`╭${'─'.repeat(inner)}╮`);
-    const bottom = blueBorder(`╰${'─'.repeat(inner)}╯`);
-    const row = (content = '') =>
-      `${blueBorder('│')}${padAnsi(truncateToWidth(content, inner), inner)}${blueBorder('│')}`;
-    const header = lightBlue(padAnsi(` ${title}`, inner));
-    const subtitleLine = subtitle
-      ? lightBlue(padAnsi(` ${subtitle}`, inner))
-      : lightBlue(' '.repeat(inner));
-    const lines = [top, row(header), row(subtitleLine), row()];
-    for (const line of body) lines.push(row(line));
-    lines.push(row());
-    lines.push(row(footer));
-    lines.push(bottom);
-    return lines;
-  }
-
   private renderList(width: number): string[] {
     const tasks = this.currentTasks();
-    if (this.selectedIndex >= tasks.length) this.selectedIndex = Math.max(0, tasks.length - 1);
+    this.followSelection(tasks);
     this.ensureSelectionVisible();
 
     const allTasks = this.options.getTasks();
@@ -620,6 +621,7 @@ export class BackgroundTasksManager implements Component {
     if (unread) subtitleParts.push(`${formatCount(unread)} unread`);
     const subtitle = subtitleParts.join(' · ');
 
+    const visible = tasks.slice(this.listScroll, this.listScroll + this.listRows);
     const body: string[] = [];
     if (tasks.length === 0) {
       const message =
@@ -631,7 +633,6 @@ export class BackgroundTasksManager implements Component {
       body.push(this.theme.fg('dim', message));
     } else {
       const maxNameWidth = Math.max(12, width - 78);
-      const visible = tasks.slice(this.listScroll, this.listScroll + LIST_VISIBLE_ROWS);
       for (let i = 0; i < visible.length; i++) {
         const task = visible[i];
         if (!task) continue;
@@ -664,29 +665,19 @@ export class BackgroundTasksManager implements Component {
         const activityText = activity ? ` ${this.theme.fg('warning', activity)}` : '';
         const exit =
           task.status !== 'running' ? this.theme.fg('dim', formatExitCodeText(task.exitCode)) : '';
-        let row = ` ${pointer} ${unreadMark} ${name} ${this.theme.fg('dim', task.id)} ${this.theme.fg('dim', '·')} ${status}${exit} ${this.theme.fg('dim', `${runtime} ${size}`)}${contextText}${modelText}${tokenText}${toolText}${activityText}`;
-        if (selected) row = lightBlue(padAnsi(truncateToWidth(row, width - 4), width - 4));
+        const row = ` ${pointer} ${unreadMark} ${name} ${this.theme.fg('dim', task.id)} ${this.theme.fg('dim', '·')} ${status}${exit} ${this.theme.fg('dim', `${runtime} ${size}`)}${contextText}${modelText}${tokenText}${toolText}${activityText}`;
         body.push(row);
-      }
-      if (tasks.length > LIST_VISIBLE_ROWS) {
-        const firstVisible = formatCount(this.listScroll + 1);
-        const lastVisible = formatCount(
-          Math.min(tasks.length, this.listScroll + LIST_VISIBLE_ROWS),
-        );
-        const totalVisible = formatCount(tasks.length);
-        body.push(
-          this.theme.fg('dim', `  Showing ${firstVisible}-${lastVisible} of ${totalVisible}`),
-        );
       }
     }
     if (this.actionMessage) body.push(this.theme.fg('warning', `  ${this.actionMessage}`));
-    return this.frame(
-      'bg tasks focused',
-      subtitle,
-      body,
-      ` ${this.theme.fg('dim', `↑/↓ select · Enter logs · k stop · a stop all · h ${this.showHistory ? 'hide' : 'show'} history · R rerun · c path · x close`)}`,
-      width,
-    );
+    const buttons = dockButtons(this.frame, false);
+    buttons.splice(1, 0, [this.frame.t('h 历史', 'h History'), 'h']);
+    buttons.push([this.frame.t('c 路径', 'c Path'), 'c']);
+    body.push(this.theme.fg('dim', this.frame.t(' k 停止 · a 全部停止 · R 重跑', ' k stop · a stop all · R rerun')));
+    const summary = this.frame.zh ? `运行 ${allRunning} · 历史 ${historyCount} · 未读 ${unread}` : subtitle;
+    return this.frame.render(width, this.frame.t('后台任务', 'Background tasks'),
+      `${tasks.length ? this.selectedIndex + 1 : 0}/${tasks.length}  ${summary}`, body, buttons,
+      visible.map(task => task.id), tasks.length ? this.selectedIndex - this.listScroll : -1);
   }
 
   private renderDetail(width: number): string[] {
@@ -695,6 +686,21 @@ export class BackgroundTasksManager implements Component {
       this.mode = 'list';
       return this.renderList(width);
     }
+    const name = taskDisplayName(task);
+    const body = this.infoScroll === undefined ? this.renderLogs() : this.renderInfo(task, width);
+    const buttons = dockButtons(this.frame, true);
+    buttons.splice(1, 0, [this.infoScroll !== undefined ? this.frame.t('i 日志', 'i Logs') : this.frame.t('i 信息', 'i Info'), 'i']);
+    buttons.push([this.frame.t('r 刷新', 'r Refresh'), 'r'], [this.frame.t('c 路径', 'c Path'), 'c']);
+    if (this.infoScroll !== undefined) {
+      this.infoScroll = Math.min(this.infoScroll, Math.max(0, body.length - this.listRows));
+      body.splice(0, this.infoScroll);
+    }
+    if (this.actionMessage) body.unshift(this.theme.fg('warning', ` ${this.actionMessage}`));
+    const subtitle = `${task.id} · ${task.status} · ${taskAge(task)} · ${this.frame.t('k 停止 · R 重跑', 'k stop · R rerun')}`;
+    return this.frame.render(width, name, subtitle, body, buttons, [], -1, true);
+  }
+
+  private renderInfo(task: BgTask, width: number) {
     const name = taskDisplayName(task);
     const status = statusColor(this.theme, task.status);
     const exit = formatExitCodeText(task.exitCode);
@@ -708,7 +714,7 @@ export class BackgroundTasksManager implements Component {
     ];
     if (task.description && compactWhitespace(task.description) !== compactWhitespace(name)) {
       body.push(
-        ` ${this.theme.fg('toolTitle', 'Description:')} ${truncateToWidth(task.description, width - 16)}`,
+        ` ${this.theme.fg('toolTitle', 'Description:')} ${truncateToWidth(task.description, Math.max(1, width - 16))}`,
       );
     }
     const modelDetail = formatModelDetail(task);
@@ -726,46 +732,28 @@ export class BackgroundTasksManager implements Component {
       ` ${this.theme.fg('toolTitle', 'Tools:')} ${this.theme.fg('dim', formatToolDetail(task))}`,
     );
     body.push(
-      ` ${this.theme.fg('toolTitle', 'Command:')} ${truncateToWidth(task.command, width - 13)}`,
+      ` ${this.theme.fg('toolTitle', 'Command:')} ${truncateToWidth(task.command, Math.max(1, width - 13))}`,
     );
     if (task.error) body.push(` ${this.theme.fg('error', `Error: ${task.error}`)}`);
-    body.push('', ` ${this.theme.fg('toolTitle', 'Output tail:')}`);
-    body.push(...this.renderOutputBox(width - 4));
-    if (this.actionMessage) body.push(this.theme.fg('warning', ` ${this.actionMessage}`));
-    const subtitle = `${task.id} · ${task.status === 'running' ? 'live tail refreshes every second' : 'final output'}`;
-    const footer = ` ${this.theme.fg('dim', '↑/↓ scroll · ← list · r refresh · k stop · R rerun · c path · x close')}`;
-    return this.frame(`bg: ${truncateChars(name, 64)}`, subtitle, body, footer, width);
+    return body;
   }
 
-  private renderOutputBox(width: number): string[] {
-    const inner = Math.max(1, width - 2);
-    const top = ` ${blueBorder(`╭${'─'.repeat(inner)}╮`)}`;
-    const bottom = ` ${blueBorder(`╰${'─'.repeat(inner)}╯`)}`;
-    const row = (content = '') =>
-      ` ${blueBorder('│')}${padAnsi(truncateToWidth(content, inner), inner)}${blueBorder('│')}`;
-    const lines = [top];
-    if (this.tailError) {
-      lines.push(row(this.theme.fg('error', this.tailError)));
-    } else if (this.detailLines.length === 0) {
-      lines.push(row(this.theme.fg('dim', 'No output yet')));
-    } else {
-      const maxTop = Math.max(0, this.detailLines.length - DETAIL_VISIBLE_OUTPUT_LINES);
-      const start = this.detailFollow ? maxTop : Math.min(this.detailScrollTop, maxTop);
-      const windowLines = this.detailLines.slice(start, start + DETAIL_VISIBLE_OUTPUT_LINES);
-      for (const line of windowLines) lines.push(row(this.theme.fg('toolOutput', line)));
-    }
-    while (lines.length < DETAIL_VISIBLE_OUTPUT_LINES + 1) lines.push(row());
-    lines.push(bottom);
-    lines.push(` ${this.theme.fg('dim', this.outputStatusLine())}`);
+  private renderLogs() {
+    const maxTop = Math.max(0, this.detailLines.length - this.logRows);
+    const start = this.detailFollow ? maxTop : Math.min(this.detailScrollTop, maxTop);
+    const lines = this.detailLines.slice(start, start + this.logRows).map(line => this.theme.fg('toolOutput', line));
+    if (this.tailError) return [this.theme.fg('error', this.tailError)];
+    if (!lines.length) return [this.theme.fg('dim', this.frame.t(' 暂无输出', ' No output yet'))];
+    lines.push(this.theme.fg('dim', this.outputStatusLine()));
     return lines;
   }
 
   private outputStatusLine(): string {
     const total = this.detailLines.length;
     if (!this.detailFollow && total > 0) {
-      const maxTop = Math.max(0, total - DETAIL_VISIBLE_OUTPUT_LINES);
+      const maxTop = Math.max(0, total - this.logRows);
       const start = Math.min(this.detailScrollTop, maxTop);
-      const end = Math.min(total, start + DETAIL_VISIBLE_OUTPUT_LINES);
+      const end = Math.min(total, start + this.logRows);
       return `lines ${formatCount(start + 1)}\u2013${formatCount(end)} of ${formatCount(total)} · ↑/↓ PgUp/PgDn scroll · ↓ at bottom follows`;
     }
     const suffix = this.tailTruncated ? ` of ${formatSize(this.tailTotalBytes)}` : '';

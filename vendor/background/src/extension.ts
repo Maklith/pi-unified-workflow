@@ -8,6 +8,8 @@ import type {
   ThemeColor,
   ToolRenderResultOptions,
 } from '@earendil-works/pi-coding-agent';
+import { dockOptions } from '../../../workflow-dock.ts';
+import type { WorkflowPanel } from '../../../workflow-panel.ts';
 import type { ExternalWork } from '../../../coordination.ts';
 import { BackgroundTaskWorkAdapter } from '../../../work-adapters.ts';
 import { formatSize } from '@earendil-works/pi-coding-agent';
@@ -84,13 +86,6 @@ const packageInfo = readPackageInfo(new URL('../package.json', import.meta.url),
 });
 const PACKAGE_NAME = packageInfo.name ?? 'pi-background-tasks';
 const PACKAGE_VERSION = packageInfo.version;
-const LIGHT_BLUE_BG = '\x1b[48;2;183;223;255m';
-const LIGHT_BLUE_FG = '\x1b[38;2;11;70;110m';
-const ANSI_RESET = '\x1b[0m';
-function lightBlue(value: string): string {
-  return `${LIGHT_BLUE_BG}${LIGHT_BLUE_FG}${value}${ANSI_RESET}`;
-}
-
 function textContent(text: string) {
   return [{ type: 'text' as const, text }];
 }
@@ -230,6 +225,7 @@ export default async function backgroundTasksExtension(
   pi: ExtensionAPI,
   externalWork?: ExternalWork,
   backgroundWork = new BackgroundTaskWorkAdapter(externalWork),
+  panel?: WorkflowPanel,
 ): Promise<void> {
   const config = parseBackgroundTasksConfig();
   const dockEntryHint = dockShortcutFooterHint(config.dockShortcut);
@@ -550,29 +546,13 @@ export default async function backgroundTasksExtension(
       const unseenDone = allTasks.filter(
         (task) => task.status === 'completed' && !seenTaskIds.has(task.id),
       );
-      const unseenFinishedCount = unseenFailed.length + unseenStopped.length + unseenDone.length;
-      const updateSegment = formatUpdateSegment(latestKnownVersion, PACKAGE_VERSION ?? '');
-      ctx.ui.setWidget('background-tasks', undefined);
-      if (running.length === 0 && unseenFinishedCount === 0) {
-        ctx.ui.setStatus(
-          'background-tasks',
-          updateSegment ? lightBlue(` bg ${updateSegment} `) : undefined,
-        );
-        return;
-      }
-
-      const parts: string[] = [];
-      if (running.length > 0) parts.push(`${String(running.length)} running`);
-      if (unseenFailed.length > 0) parts.push(`${String(unseenFailed.length)} failed`);
-      if (unseenStopped.length > 0) parts.push(`${String(unseenStopped.length)} stopped`);
-      if (unseenDone.length > 0) parts.push(`${String(unseenDone.length)} done`);
-      const entryHint = dockOpen
-        ? 'focused'
-        : `${dockEntryHint}${unseenFinishedCount > 0 ? ' · /bg-clear' : ''}`;
-      const segments = [...parts, entryHint];
-      if (updateSegment) segments.push(updateSegment);
-      const label = ` bg ${segments.join(' · ')} `;
-      ctx.ui.setStatus('background-tasks', lightBlue(label));
+      const update = formatUpdateSegment(latestKnownVersion, PACKAGE_VERSION ?? '');
+      const primary = unseenFailed[0] ?? running[0] ?? unseenStopped[0] ?? unseenDone[0];
+      panel?.set('jobs', primary || update ? {
+        running: running.length, failed: unseenFailed.length, stopped: unseenStopped.length,
+        done: unseenDone.length, name: primary ? taskDisplayName(primary) : '',
+        shortcut: dockEntryHint, focused: dockOpen, update,
+      } : undefined);
     } catch (error) {
       console.error(
         `[background-tasks] UI update failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -602,7 +582,11 @@ export default async function backgroundTasksExtension(
     return registry.startAttestedPiTask(nextRegistryCtx, options);
   }
 
-  async function openTaskManager(
+  if (panel) panel.docks.jobs = (ctx, id) => showTaskManager(ctx, id);
+  const openTaskManager = (ctx: ExtensionContext, id?: string) => panel?.enabled
+    ? panel.open({ dock: 'jobs', id }) : showTaskManager(ctx, id);
+
+  async function showTaskManager(
     ctx: ExtensionCommandContext | ExtensionContext,
     initialTaskId?: string,
   ): Promise<void> {
@@ -621,6 +605,7 @@ export default async function backgroundTasksExtension(
       await ctx.ui.custom<TaskManagerResult>(
         (tui, theme, _keybindings, done) => {
           const managerOptions = {
+            zh: panel?.zh ?? false,
             getTasks: () => registry.allTasks(),
             stopTask: async (task: BackgroundTaskForUi) => {
               await registry.stopTask(registry.resolveTask(task.id), 'user');
@@ -662,30 +647,11 @@ export default async function backgroundTasksExtension(
               updateUi(ctx);
               hostService.invalidate();
             },
-            markFinishedSeen: (taskIds: string[]) => {
-              for (const taskId of taskIds) seenTaskIds.add(taskId);
-              updateUi(ctx);
-              hostService.invalidate();
-            },
             isSeen: (taskId: string) => seenTaskIds.has(taskId),
           };
-          if (initialTaskId)
-            return new BackgroundTasksManager(tui, theme, done, {
-              ...managerOptions,
-              initialTaskId,
-            });
-          return new BackgroundTasksManager(tui, theme, done, managerOptions);
+          return new BackgroundTasksManager(tui, theme, done, { ...managerOptions, initialTaskId });
         },
-        {
-          overlay: true,
-          overlayOptions: {
-            anchor: 'bottom-center',
-            width: '96%',
-            minWidth: 64,
-            maxHeight: '60%',
-            margin: { bottom: 1, left: 1, right: 1 },
-          },
-        },
+        dockOptions,
       );
     } finally {
       dockOpen = false;
@@ -815,8 +781,9 @@ export default async function backgroundTasksExtension(
 
   pi.registerCommand('bg', {
     description:
-      'Start a tracked shell command: /bg [--survive-reload] [--agent] [--name "Task name"] <command>',
+      'Open background tasks, or start a command: /bg [--survive-reload] [--agent] [--name "Task name"] <command>',
     handler: async (args, ctx) => {
+      if (!args.trim()) return openTaskManager(ctx);
       try {
         const parsed = parseBgCommandArgs(args);
         const taskOptions: StartTaskOptions = {
@@ -840,21 +807,12 @@ export default async function backgroundTasksExtension(
     },
   });
 
-  pi.registerCommand('tasks', {
-    description: 'Open the Claude-like background task manager UI',
-    handler: async (args, ctx) => {
-      const taskId = optionalTrimmed(args);
-      await openTaskManager(ctx, taskId);
-    },
-  });
-
-  pi.registerCommand('bg-tasks', {
-    description: 'Open the background task manager UI',
-    handler: async (args, ctx) => {
-      const taskId = optionalTrimmed(args);
-      await openTaskManager(ctx, taskId);
-    },
-  });
+  for (const name of ['tasks', 'bg-tasks']) {
+    pi.registerCommand(name, {
+      description: 'Open background tasks or inspect a task by ID',
+      handler: (args, ctx) => openTaskManager(ctx, optionalTrimmed(args)),
+    });
+  }
 
   pi.registerCommand('bg-clear', {
     description: 'Clear finished background task footer notices',
@@ -1083,11 +1041,12 @@ export default async function backgroundTasksExtension(
       };
     },
     renderCall(args, theme) {
-      return new Text(
+      const title = new Text(
         `${theme.fg('toolTitle', theme.bold('bg_run '))}${theme.fg('muted', truncateChars(taskDisplayName(args), COMMAND_PREVIEW_CHARS))}`,
         0,
         0,
       );
+      return panel?.link(title, 'jobs') ?? title;
     },
     renderResult(result, _options, theme) {
       const { task } = result.details;
