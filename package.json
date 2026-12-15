@@ -1,0 +1,31 @@
+{
+  "name": "pi-unified-workflow",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "description": "Unified Pi extension for goals, todos, questions, scheduled prompts, background jobs, and subagents.",
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:lazy-load": "node --test test/lazy-load-smoke.test.mjs"
+  },
+  "keywords": ["pi-package", "pi-extension", "goal", "todo", "ask-user-question", "scheduler", "background-tasks", "subagents"],
+  "pi": {
+    "extensions": ["./extensions/index.ts"],
+    "skills": []
+  },
+  "dependencies": {
+    "@amaster.ai/pi-shared": "0.1.40",
+    "@juicesharp/rpiv-config": "2.15.0",
+    "ajv": "8.20.0",
+    "croner": "10.0.1",
+    "nanoid": "5.1.16",
+    "turndown": "7.2.4"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  }
+}

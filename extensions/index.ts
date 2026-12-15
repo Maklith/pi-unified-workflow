@@ -1,0 +1,21 @@
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { ExternalWork } from '../coordination.ts';
+import ambientAnthropicAttribution from '../vendor/background/extensions/anthropic-attribution.ts';
+import sessionGoal from './session-goal.ts';
+import todoExtension from '../vendor/todo/index.ts';
+import askUserQuestionExtension from '../vendor/ask-user-question/index.ts';
+import backgroundTasksExtension from '../vendor/background/src/extension.ts';
+import taskSchedulerExtension from '../vendor/scheduler/src/extension.ts';
+import subagentsExtension from '../vendor/subagents/src/index.ts';
+
+/** One entry point for the session goal and the vendored workflow extensions. */
+export default async function unifiedWorkflowExtension(pi: ExtensionAPI): Promise<void> {
+  const externalWork = new ExternalWork(pi);
+  await backgroundTasksExtension(pi, externalWork);
+  await ambientAnthropicAttribution(pi);
+  taskSchedulerExtension(pi, undefined, externalWork);
+  subagentsExtension(pi, externalWork);
+  askUserQuestionExtension(pi, externalWork);
+  sessionGoal(pi, externalWork);
+  todoExtension(pi);
+}
