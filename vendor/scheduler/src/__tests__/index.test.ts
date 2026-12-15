@@ -1,3 +1,4 @@
+// Modified by Pi Unified Workflow for source imports and scheduler lifecycle tests. See ../../../../THIRD_PARTY_NOTICES.md.
 import { describe, expect, it, vi } from 'vitest';
 import {
   matchesScheduledTaskScope,

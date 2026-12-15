@@ -1,3 +1,4 @@
+// Modified by Pi Unified Workflow for source imports and footer tests. See ../../../../THIRD_PARTY_NOTICES.md.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PersistentTaskScheduler,

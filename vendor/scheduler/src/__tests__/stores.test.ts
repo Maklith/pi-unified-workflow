@@ -1,3 +1,4 @@
+// Modified by Pi Unified Workflow to import TypeScript sources. See ../../../../THIRD_PARTY_NOTICES.md.
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';

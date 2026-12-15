@@ -52,6 +52,10 @@ The footer shows the next pending schedule for the current session. A scheduler 
 
 Workflow tools include concise inline help. `workflowToolExposure` supports `inline` and `deferred`. The retired `skill` value falls back to `inline`. This package does not include the `workflow-authoring` skill.
 
+**Anthropic requests.** The bundled `pi-background-tasks` extension enables its `attribution` provider by default. It requires Anthropic subscription OAuth, applies Claude Code identity and cache settings, and removes lines starting with two known Pi documentation prefixes from the outgoing system prompt. The [filtering rules](vendor/background/THIRD_PARTY_NOTICES.md) come from `pi-anthropic-sps` and run without a separate installation. They do not filter user messages or requests to other providers.
+
+To disable the whole provider override for the parent session, remove `attribution` from `background.features` below and run `/reload`. If `PI_BG_FEATURES` is set, change that instead and restart Pi. This also removes `/claude-cache`. Isolated Anthropic runs launched by the background package for delegate, Fusion and attested tasks still load their own provider override.
+
 ## Configuration
 
 Global settings are read from `<agentDir>/pi-unified-workflow.json`. `<agentDir>` defaults to `~/.pi/agent` and can be changed with `PI_CODING_AGENT_DIR`. Trusted projects may override global options in `.pi/pi-unified-workflow.json`. Run `/reload` after changing settings.
@@ -93,4 +97,8 @@ If the tests report `Set PI_SDK_PATH`, set `PI_SDK_PATH` to the absolute path of
 | [unified-config.ts](unified-config.ts), [config-trust.ts](config-trust.ts) | Read, write, and merge settings and enforce project trust |
 | [vendor/](vendor/) | Locally adapted upstream source, locales, package metadata, and license information |
 
-`vendor/` retains upstream version and license metadata. Some upstream docs and package scripts describe standalone releases. Use the root [package.json](package.json) and unified entry point when maintaining this repository. See also the background module's [third-party notices](vendor/background/THIRD_PARTY_NOTICES.md).
+## Credits and licenses
+
+This project adapts source from `pi-background-tasks`, `@amaster.ai/pi-task-scheduler`, `@tintinweb/pi-subagents`, `@juicesharp/rpiv-ask-user-question` and `@juicesharp/rpiv-todo`. See [third-party source notices](THIRD_PARTY_NOTICES.md) for upstream projects, versions, license texts and local changes.
+
+Some upstream docs and scripts describe standalone releases. Use the root [package.json](package.json) and unified entry point when maintaining this repository.

@@ -1,3 +1,4 @@
+// Modified by Pi Unified Workflow for scheduler ownership and task execution. See ../../../THIRD_PARTY_NOTICES.md.
 import { randomUUID } from 'node:crypto';
 import { describeToolError, ValidationError } from '@amaster.ai/pi-shared';
 import { Cron } from 'croner';

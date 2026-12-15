@@ -52,6 +52,10 @@ Pi 从 [extensions/index.ts](extensions/index.ts) 加载源码，无需构建。
 
 工作流工具提供简短内联帮助。`workflowToolExposure` 支持 `inline` 和 `deferred`，旧值 `skill` 回退到 `inline`。本插件未附带 `workflow-authoring` 技能。
 
+**Anthropic 请求。** 内置的 `pi-background-tasks` 默认启用 `attribution`，接管 Anthropic 请求。它要求使用 Anthropic 订阅 OAuth，设置 Claude Code 身份和缓存策略，并在发送前删除系统提示中以两种特定 Pi 文档前缀开头的整行。[过滤规则](vendor/background/THIRD_PARTY_NOTICES.md) 取自 `pi-anthropic-sps`，本项目没有额外安装该插件。这两条规则不处理用户消息或其他提供商的请求。
+
+如需关闭主会话的整套 Anthropic 接管逻辑，从下方 `background.features` 中移除 `attribution` 后执行 `/reload`。如果设置了 `PI_BG_FEATURES`，请改该环境变量并重启 Pi。关闭后 `/claude-cache` 也会消失。后台模块为委派、Fusion 和带证明的任务启动的隔离 Anthropic 子进程仍会单独加载这套逻辑。
+
 ## 配置
 
 全局配置位于 `<agentDir>/pi-unified-workflow.json`。`<agentDir>` 默认是 `~/.pi/agent`，可以用 `PI_CODING_AGENT_DIR` 指定。受信任项目可在 `.pi/pi-unified-workflow.json` 覆盖同名选项。修改后执行 `/reload`。
@@ -93,4 +97,8 @@ npm run test:lazy-load
 | [unified-config.ts](unified-config.ts)、[config-trust.ts](config-trust.ts) | 配置读写、合并和项目信任 |
 | [vendor/](vendor/) | 经本地适配的上游源码、语言资源、包元数据和许可信息 |
 
-`vendor/` 保留各上游包的版本和许可声明，部分上游文档与打包脚本面向独立发布版本。维护本插件时，以根目录的 [package.json](package.json) 和统一入口为准。另见后台模块的 [第三方声明](vendor/background/THIRD_PARTY_NOTICES.md)。
+## 源码来源与许可
+
+本项目基于 `pi-background-tasks`、`@amaster.ai/pi-task-scheduler`、`@tintinweb/pi-subagents`、`@juicesharp/rpiv-ask-user-question` 和 `@juicesharp/rpiv-todo` 的源码进行修改和整合。各模块的上游项目、版本、许可全文和本地改动见[第三方源码声明](THIRD_PARTY_NOTICES.md)。
+
+部分上游文档与脚本面向独立发布版本。维护本插件时，以根目录的 [package.json](package.json) 和统一入口为准。

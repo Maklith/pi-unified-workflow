@@ -1,3 +1,4 @@
+// Modified by Pi Unified Workflow for source imports and manual run guidance. See ../../../THIRD_PARTY_NOTICES.md.
 import { boundStructuredContent, describeToolError } from '@amaster.ai/pi-shared';
 import type {
   AgentToolResult,

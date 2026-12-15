@@ -1,3 +1,4 @@
+// Modified by Pi Unified Workflow to import TypeScript sources. See ../../../../THIRD_PARTY_NOTICES.md.
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

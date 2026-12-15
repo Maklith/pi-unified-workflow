@@ -1,3 +1,4 @@
+// Modified by Pi Unified Workflow for storage refresh and legacy data handling. See ../../../THIRD_PARTY_NOTICES.md.
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {

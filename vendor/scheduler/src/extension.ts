@@ -1,3 +1,4 @@
+// Modified by Pi Unified Workflow for session coordination, settings and footer updates. See ../../../THIRD_PARTY_NOTICES.md.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { describeToolError } from '@amaster.ai/pi-shared';
