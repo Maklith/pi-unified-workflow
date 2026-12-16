@@ -1,9 +1,37 @@
 {
   "name": "pi-unified-workflow",
-  "version": "0.1.1",
-  "private": true,
+  "version": "0.1.2",
   "type": "module",
   "description": "Unified Pi extension for goals, todos, questions, scheduled prompts, background jobs, and subagents.",
+  "license": "MIT",
+  "author": "Maklith",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Maklith/pi-unified-workflow.git"
+  },
+  "homepage": "https://github.com/Maklith/pi-unified-workflow#readme",
+  "bugs": {
+    "url": "https://github.com/Maklith/pi-unified-workflow/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "config-trust.ts",
+    "coordination.ts",
+    "unified-config.ts",
+    "work-adapters.ts",
+    "workflow-dock.ts",
+    "workflow-panel.ts",
+    "workflow-render.ts",
+    "extensions/",
+    "vendor/",
+    "!vendor/**/__tests__/",
+    "!vendor/**/docs/",
+    "!vendor/**/examples/",
+    "README.zh-CN.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "test": "node --test test/*.test.mjs",
