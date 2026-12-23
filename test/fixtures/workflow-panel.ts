@@ -303,8 +303,8 @@ async function shortLogWindow() {
       };
     });
     tui.requestRender = () => {};
-    assert.equal(draw().split('\n').length, 14);
-    assert.equal(draw().match(/log-\d+/g)?.length, 8);
+    assert.equal(draw().split('\n').length, 9);
+    assert.equal(draw().match(/log-\d+/g)?.length, 3);
     assert.match(draw(), /o Output/);
     dock.handleInput('o');
     await nextTick();
@@ -312,11 +312,12 @@ async function shortLogWindow() {
     dock.handleInput('i');
     dock.handleInput('i');
     tui.terminal.rows = 10;
-    assert.equal(draw().split('\n').length, 9);
+    assert.equal(draw().split('\n').length, 5);
     assert.equal(draw().match(/╭/g)?.length, 1);
-    assert.deepEqual(draw().match(/log-\d+/g), ['log-10', 'log-11', 'log-12']);
+    assert.deepEqual(draw().match(/log-\d+/g), ['log-12']);
     dock.handleInput('\x1b[5~');
-    assert.deepEqual(draw().match(/log-\d+/g), ['log-7', 'log-8', 'log-9']);
+    assert.deepEqual(draw().match(/log-\d+/g), ['log-11']);
+    tui.terminal.rows = 16;
     dock.handleMouse({ type: 'wheel', wheelDelta: 3 } as Parameters<typeof dock.handleMouse>[0]);
     assert.match(draw(), /following tail/);
     dock.handleInput('\x1b');

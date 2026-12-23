@@ -24,7 +24,6 @@ import {
 
 export interface TaskManagerTheme {
   fg: Theme['fg'];
-  bg: Theme['bg'];
 }
 
 export type BackgroundTaskForUi = BgTaskSnapshot & { name: string; outputAbsPath: string };
@@ -216,19 +215,18 @@ export class BackgroundTasksManager implements Component {
   private readonly recentActivityByTask = new Map<string, { delta: number; timestamp: number }>();
   private refreshTimer: NodeJS.Timeout;
   private readonly frame: DockFrame;
-  private get bodyRows() { return Math.max(1, this.frame.rows - Number(!!this.actionMessage)); }
-  private get listRows() { return Math.max(1, Math.min(14, this.bodyRows - 1)); }
-  private get logRows() { return Math.max(1, Math.min(12, this.bodyRows - 1)); }
+  private get listRows() { return Math.max(1, this.frame.rows - Number(!!this.actionMessage)); }
+  private get logRows() { return Math.max(1, this.listRows - 1); }
   private selectedId?: string;
   private infoScroll?: number;
 
   constructor(
-    private readonly tui: Pick<TUI, 'requestRender'> & { terminal: Pick<TUI['terminal'], 'rows'> },
+    private readonly tui: Pick<TUI, 'requestRender'>,
     private readonly theme: TaskManagerTheme,
     private readonly done: (result: TaskManagerResult) => void,
     private readonly options: TaskManagerOptions,
   ) {
-    this.frame = new DockFrame(tui, options.zh, theme);
+    this.frame = new DockFrame(tui, options.zh);
     if (options.initialTaskId) {
       this.detailTaskId = options.initialTaskId;
       this.mode = 'detail';
@@ -720,7 +718,7 @@ export class BackgroundTasksManager implements Component {
     buttons.splice(1, 0, [this.infoScroll !== undefined ? this.frame.t('i 日志', 'i Logs') : this.frame.t('i 信息', 'i Info'), 'i']);
     buttons.push([this.frame.t('r 刷新', 'r Refresh'), 'r'], [this.frame.t('c 路径', 'c Path'), 'c']);
     if (this.infoScroll !== undefined) {
-      this.infoScroll = Math.min(this.infoScroll, Math.max(0, body.length - this.bodyRows));
+      this.infoScroll = Math.min(this.infoScroll, Math.max(0, body.length - this.listRows));
       body.splice(0, this.infoScroll);
     }
     if (this.actionMessage) body.unshift(this.theme.fg('warning', ` ${this.actionMessage}`));

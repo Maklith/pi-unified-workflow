@@ -8,7 +8,7 @@ import type {
   ThemeColor,
   ToolRenderResultOptions,
 } from '@earendil-works/pi-coding-agent';
-import { backgroundDockOptions } from '../../../workflow-dock.ts';
+import { dockOptions } from '../../../workflow-dock.ts';
 import type { WorkflowPanel } from '../../../workflow-panel.ts';
 import type { ExternalWork } from '../../../coordination.ts';
 import { BackgroundTaskWorkAdapter } from '../../../work-adapters.ts';
@@ -639,7 +639,7 @@ export default async function backgroundTasksExtension(
           };
           return new BackgroundTasksManager(tui, theme, done, { ...managerOptions, initialTaskId });
         },
-        backgroundDockOptions,
+        dockOptions,
       );
     } finally {
       dockOpen = false;

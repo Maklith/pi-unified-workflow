@@ -1,14 +1,10 @@
-import type { ExtensionUIContext, Theme } from '@earendil-works/pi-coding-agent';
+import type { ExtensionUIContext } from '@earendil-works/pi-coding-agent';
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type TUI, type TuiMouseEvent } from '@earendil-works/pi-tui';
 import { sanitizeTerminalText as clean } from './vendor/todo/tool/sanitize.ts';
 
 // Shared geometry and blue selection treatment adapted from pi-background-tasks.
 export const dockOptions = {
   overlay: true, overlayOptions: { anchor: 'bottom-center', width: '96%', maxHeight: '60%', margin: { bottom: 1, left: 1, right: 1 } },
-} as const;
-// The background dock sizes its own content on every repaint; host clipping would hide controls.
-export const backgroundDockOptions = {
-  overlay: true, overlayOptions: { anchor: 'bottom-center', width: 118, margin: dockOptions.overlayOptions.margin },
 } as const;
 const blueBorder = (s: string) => `\x1b[38;2;83;160;215m${s}\x1b[0m`;
 const padAnsi = (s: string, w: number) => s + ' '.repeat(Math.max(0, w - visibleWidth(s)));
@@ -22,33 +18,29 @@ export class DockFrame {
   private hits: { y: number; start: number; end: number; target: Target }[] = [];
   private pressed?: Target;
   private capacity = 1;
-  constructor(private screen: Screen, readonly zh = false, private jobTheme?: Pick<Theme, 'fg' | 'bg'>) {}
+  constructor(private screen: Screen, readonly zh = false) {}
   t(zh: string, en: string) { return this.zh ? zh : en; }
-  get height() {
-    const rows = this.screen.terminal?.rows ?? 64;
-    return Math.max(1, Math.floor(this.jobTheme ? rows * .9 : (rows - 1) * .6));
-  }
+  get height() { return Math.max(1, Math.floor(((this.screen.terminal?.rows ?? 64) - 1) * .6)); }
   get rows() { return Math.max(1, this.height - (this.height >= 6 ? 5 : this.height >= 5 ? 4 : 2)); }
 
   render(width: number, title: string, subtitle: string, body: string[], buttons: DockButton[], ids: string[] = [], selected = -1, detail = false) {
     const inner = Math.max(1, width - 2);
-    const theme = this.jobTheme;
-    const border = (s: string) => theme ? theme.fg('borderAccent', s) : blueBorder(s);
-    const highlight = theme ? (s: string) => theme.bg('selectedBg', s) : blue;
-    const heading = (s: string) => theme ? theme.bg('customMessageBg', theme.fg('customMessageText', s)) : blue(s);
+    const border = blueBorder;
+    const highlight = blue;
+    const heading = blue;
     const fit = (s: string) => padAnsi(truncateToWidth(s.replace(/[\r\n\u2028\u2029]+/gu, ' '), inner, '…'), inner);
-    const row = (s: string) => border('│') + s + border('│');
+    const row = (s: string) => blueBorder('│') + s + blueBorder('│');
     const lines: string[] = [];
     this.hits = [];
     const hit = (start: number, end: number, target: Target) => this.hits.push({ y: lines.length, start: start + 1, end: end + 1, target });
-    if (this.height >= 5) lines.push(border(`╭${'─'.repeat(inner)}╮`));
+    if (this.height >= 5) lines.push(blueBorder(`╭${'─'.repeat(inner)}╮`));
     const back = detail && inner >= 13 ? this.t(' ‹ 返回 ', ' ‹ Back ') : '';
     const close = inner >= 5 ? ' [×] ' : '';
     if (back) hit(0, visibleWidth(back), { key: '\x1b[D' });
     if (close) hit(inner - 5, inner, { key: 'x' });
     const space = Math.max(0, inner - visibleWidth(back + close));
-    lines.push(row(heading(back + padAnsi(truncateToWidth(' ' + clean(title), space, '…'), space) + close)));
-    if (this.height >= 6) lines.push(row(heading(fit(` ${clean(subtitle)}`))));
+    lines.push(row(blue(back + padAnsi(truncateToWidth(' ' + clean(title), space, '…'), space) + close)));
+    if (this.height >= 6) lines.push(row(blue(fit(` ${clean(subtitle)}`))));
     this.capacity = this.rows;
     for (const [i, text] of body.slice(0, this.capacity).entries()) {
       if (ids[i] !== undefined) hit(0, inner, { id: ids[i] });
@@ -64,7 +56,7 @@ export class DockFrame {
       hit(start, visibleWidth(footer), { key });
     }
     lines.push(row(fit(footer)));
-    if (this.height >= 5) lines.push(border(`╰${'─'.repeat(inner)}╯`));
+    if (this.height >= 5) lines.push(blueBorder(`╰${'─'.repeat(inner)}╯`));
     return lines.slice(0, this.height).map(s => truncateToWidth(s, Math.max(0, width), ''));
   }
 
