@@ -1,6 +1,6 @@
 {
   "name": "pi-unified-workflow",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "Unified Pi extension for goals, todos, questions, scheduled prompts, background jobs, and subagents.",
   "license": "MIT",
