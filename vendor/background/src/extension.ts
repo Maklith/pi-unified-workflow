@@ -8,7 +8,7 @@ import type {
   ThemeColor,
   ToolRenderResultOptions,
 } from '@earendil-works/pi-coding-agent';
-import { dockOptions } from '../../../workflow-dock.ts';
+import { backgroundDockOptions } from '../../../workflow-dock.ts';
 import type { WorkflowPanel } from '../../../workflow-panel.ts';
 import type { ExternalWork } from '../../../coordination.ts';
 import { BackgroundTaskWorkAdapter } from '../../../work-adapters.ts';
@@ -21,8 +21,6 @@ import {
   deriveCompletionDeliveryGuidance,
   deriveTaskNameFromCommand,
   formatSnapshotList,
-  formatUpdateSegment,
-  isNewerVersion,
   normalizeMaxBytes,
   normalizeTaskName,
   parseBgCommandArgs,
@@ -42,18 +40,14 @@ import {
   ReloadSurvivalError,
   rejectSurvivalForTaskKind,
 } from './core/common.js';
-import {
-  fetchLatestVersion,
-  readPackageInfo,
-  type FetchLatestVersionOptions,
-} from './core/update-check.js';
+import { requestOutputViewer } from './core/output-viewer.js';
 import { CompletionBatcher } from './core/completion-batcher.js';
 import { BackgroundTaskRegistry, type BackgroundTaskContext } from './core/registry.js';
 import {
   getProcessReloadShellOwnerV1,
   makeReloadShellIdentity,
 } from './core/reload-shell-owner.js';
-import { createShellPolicyGuidanceHandler, initializeShellPolicy } from './core/shell-policy.js';
+import { createShellPolicyGuidanceHandler, initializeShellPolicy, shellPolicyPromptGuidelines } from './core/shell-policy.js';
 import {
   installBackgroundTaskExtensionApi,
   type BackgroundTaskExtensionService,
@@ -79,13 +73,12 @@ import { LazyModule, SynchronousActivationCloseFence } from './core/lazy-module.
 
 const STATUS_INTERVAL_MS = 1000;
 const COMMAND_PREVIEW_CHARS = 90;
-const GIT_INSTALL_TARGET = 'git:github.com/ismailsaleekh/pi-background-tasks';
 
-const packageInfo = readPackageInfo(new URL('../package.json', import.meta.url), (error) => {
-  console.error(`[background-tasks] failed to read package version: ${error.message}`);
-});
-const PACKAGE_NAME = packageInfo.name ?? 'pi-background-tasks';
-const PACKAGE_VERSION = packageInfo.version;
+// Pi invalidates captured contexts on reload or session replacement.
+export function isStaleContextError(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith('This extension ctx is stale after session replacement or reload');
+}
+
 function textContent(text: string) {
   return [{ type: 'text' as const, text }];
 }
@@ -241,8 +234,6 @@ export default async function backgroundTasksExtension(
   let pendingActivationClaim: ReloadShellActivationClaimV1 | undefined;
   let dockOpen = false;
   let statusInterval: NodeJS.Timeout | undefined;
-  let latestKnownVersion: string | undefined;
-  let updateCheckStarted = false;
   let disposed = false;
   let shutdownCleanupStarted = false;
   let reloadHandoffFailed = false;
@@ -284,7 +275,6 @@ export default async function backgroundTasksExtension(
   const completions = new CompletionBatcher((message, options) =>
     pi.sendMessage<CompletionDetails>(message, options),
   );
-  pi.on('agent_start', () => completions.agentStarted());
   pi.on('agent_end', () => completions.agentEnded());
   pi.on('agent_settled', (_event, ctx) => externalWork?.changed(ctx.sessionManager.getSessionId()));
 
@@ -532,32 +522,28 @@ export default async function backgroundTasksExtension(
   }
 
   function updateUi(ctx = currentCtx): void {
-    if (registry.isShuttingDown() || !ctx) return;
+    if (registry.isShuttingDown() || !ctx || !panel || config.footerDisplay === 'off') return;
     try {
       if (!ctx.hasUI) return;
-      const allTasks = registry.allTasks();
-      const running = allTasks.filter((task) => task.status === 'running');
-      const unseenFailed = allTasks.filter(
-        (task) => task.status === 'failed' && !seenTaskIds.has(task.id),
-      );
-      const unseenStopped = allTasks.filter(
-        (task) => task.status === 'killed' && !seenTaskIds.has(task.id),
-      );
-      const unseenDone = allTasks.filter(
-        (task) => task.status === 'completed' && !seenTaskIds.has(task.id),
-      );
-      const update = formatUpdateSegment(latestKnownVersion, PACKAGE_VERSION ?? '');
-      const primary = unseenFailed[0] ?? running[0] ?? unseenStopped[0] ?? unseenDone[0];
-      panel?.set('jobs', primary || update ? {
-        running: running.length, failed: unseenFailed.length, stopped: unseenStopped.length,
-        done: unseenDone.length, name: primary ? taskDisplayName(primary) : '',
-        shortcut: dockEntryHint, focused: dockOpen, update,
+      const tasks = registry.allTasks();
+      const running = tasks.filter(task => task.status === 'running');
+      const unseen = (status: BgTask['status']) => config.footerDisplay === 'all'
+        ? tasks.filter(task => task.status === status && !seenTaskIds.has(task.id)) : [];
+      const failed = unseen('failed');
+      const stopped = unseen('killed');
+      const done = unseen('completed');
+      const primary = failed[0] ?? running[0] ?? stopped[0] ?? done[0];
+      panel.set('jobs', primary ? {
+        running: running.length, failed: failed.length, stopped: stopped.length,
+        done: done.length, name: taskDisplayName(primary),
+        shortcut: dockEntryHint, focused: dockOpen,
       } : undefined);
     } catch (error) {
+      if (ctx === currentCtx) currentCtx = undefined;
+      if (isStaleContextError(error)) return;
       console.error(
         `[background-tasks] UI update failed: ${error instanceof Error ? error.message : String(error)}`,
       );
-      currentCtx = undefined;
     }
   }
 
@@ -604,7 +590,9 @@ export default async function backgroundTasksExtension(
     try {
       await ctx.ui.custom<TaskManagerResult>(
         (tui, theme, _keybindings, done) => {
+          const openOutput = requestOutputViewer(pi.events);
           const managerOptions = {
+            ...(openOutput ? { openOutput } : {}),
             zh: panel?.zh ?? false,
             getTasks: () => registry.allTasks(),
             stopTask: async (task: BackgroundTaskForUi) => {
@@ -651,7 +639,7 @@ export default async function backgroundTasksExtension(
           };
           return new BackgroundTasksManager(tui, theme, done, { ...managerOptions, initialTaskId });
         },
-        dockOptions,
+        backgroundDockOptions,
       );
     } finally {
       dockOpen = false;
@@ -680,29 +668,6 @@ export default async function backgroundTasksExtension(
     },
   );
 
-  async function scheduleUpdateCheck(ctx: ExtensionContext): Promise<void> {
-    if (disposed || updateCheckStarted) return;
-    updateCheckStarted = true;
-    const env = process.env;
-    if (env['PI_BG_DISABLE_UPDATE_CHECK'] === '1') return;
-    if (env['PI_OFFLINE'] === '1') return;
-    if (!PACKAGE_VERSION) return;
-    const options: FetchLatestVersionOptions = {
-      packageName: PACKAGE_NAME,
-      onError: (error) => {
-        console.error(`[background-tasks] update check skipped: ${error.message}`);
-      },
-    };
-    const registryUrl = env['PI_BG_REGISTRY_URL'];
-    if (registryUrl) options.registryUrl = registryUrl;
-    const latest = await fetchLatestVersion(options);
-    if (disposed) return;
-    if (latest && isNewerVersion(latest, PACKAGE_VERSION)) {
-      latestKnownVersion = latest;
-      updateUi(ctx);
-    }
-  }
-
   pi.on('session_start', async (_event, ctx) => {
     // Pi replacement binds a fresh extension instance. Never revive this old
     // activation if a late lifecycle dispatch reaches it after shutdown.
@@ -726,8 +691,6 @@ export default async function backgroundTasksExtension(
       return;
     }
     statusInterval = nextStatusInterval;
-    // One-shot, non-blocking: never awaited on the session-start path or the status tick.
-    if (!disposed) void scheduleUpdateCheck(ctx);
   });
 
   pi.on('session_shutdown', async (event, ctx) => {
@@ -763,6 +726,7 @@ export default async function backgroundTasksExtension(
       }
     } finally {
       eventService.close();
+      await registry.waitForTerminalDeliveries();
       if ((event.reason !== 'reload' || reloadHandoffFailed) && activationLease !== undefined) {
         try {
           await registry.waitForReloadHostSettlement();
@@ -818,29 +782,6 @@ export default async function backgroundTasksExtension(
     description: 'Clear finished background task footer notices',
     handler: (_args, ctx) => {
       notifyClearFinishedNotices(ctx);
-      return Promise.resolve();
-    },
-  });
-
-  pi.registerCommand('bg-update', {
-    description: 'Show how to update pi-background-tasks to the latest published version',
-    handler: (_args, ctx) => {
-      const current = PACKAGE_VERSION ?? 'unknown';
-      const latest = latestKnownVersion;
-      const pinnedNpm = latest ? `${PACKAGE_NAME}@${latest}` : `${PACKAGE_NAME}@<version>`;
-      const lines = [
-        latest
-          ? `pi-background-tasks ${current} is installed; ${latest} is the latest published version.`
-          : `pi-background-tasks ${current} is installed.`,
-        'Update from npm:',
-        `  pi install npm:${PACKAGE_NAME}@latest`,
-        `  pi install npm:${pinnedNpm}`,
-        'Git releases are independent of npm versions; use main only when you want current repository state:',
-        `  pi install ${GIT_INSTALL_TARGET}@main`,
-        `For a pinned git release, first verify the tag exists, then use ${GIT_INSTALL_TARGET}@<existing-tag>.`,
-        'This command only prints update instructions; it does not install or self-update.',
-      ];
-      ctx.ui.notify(lines.join('\n'), 'info');
       return Promise.resolve();
     },
   });
@@ -964,6 +905,7 @@ export default async function backgroundTasksExtension(
       'Treat <background-task-notification> as durable terminal truth. Do not call bg_status to reconfirm it; call bg_logs only when the task output is needed.',
       'Use bg_status/bg_logs only when the user explicitly requests an update, automatic notification or wake-up was deliberately disabled, there is concrete evidence the task is hung, or a terminal notification arrived and output details are needed.',
       'Do not set notifyOnCompletion:false or triggerOnCompletion:false unless intentionally opting out of automatic completion handling.',
+      ...shellPolicyPromptGuidelines(shellPolicy),
     ],
     parameters: BgRunParams,
     prepareArguments(args): BgRunParamsValue {

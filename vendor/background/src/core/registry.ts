@@ -8,11 +8,13 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { formatSize } from '@earendil-works/pi-coding-agent';
 import {
   boundedRead,
+  completionNotificationDelivery,
   deriveTaskNameFromCommand,
   escapeXml,
   formatAgentActivityLine,
   formatDuration,
   isJsonObject,
+  isSuccessfulExit,
   normalizeTaskName,
   parseAgentActivity,
   parseJsonText,
@@ -209,7 +211,7 @@ export interface CompletionNotificationMessage {
 }
 
 export interface CompletionNotificationOptions {
-  deliverAs: 'followUp';
+  deliverAs: 'steer' | 'followUp';
   triggerTurn: boolean;
 }
 
@@ -829,6 +831,12 @@ export class BackgroundTaskRegistry {
   private readonly readDelegateResult: BackgroundTaskRegistryOptions['readDelegateResult'];
   private readonly sendCompletionNotification: CompletionNotificationSender;
   private readonly pendingNotifications = new Set<BgTask>();
+  private readonly terminalDeliveries = new Set<Promise<void>>();
+
+  /** Once admissions and publication are closed, drain final notification snapshots before teardown. */
+  async waitForTerminalDeliveries(): Promise<void> {
+    await Promise.all(this.terminalDeliveries);
+  }
 
   hasPendingAdmissions(): boolean {
     return this.activeTaskAdmissions.size > 0;
@@ -1796,7 +1804,7 @@ export class BackgroundTaskRegistry {
         } else if (task.killKind === 'output_cap') {
           status = 'failed';
           error = task.error ?? `Output exceeded cap of ${formatSize(this.maxOutputBytes)}`;
-        } else if ((code ?? 0) === 0) {
+        } else if (isSuccessfulExit(code, signalName)) {
           status = 'completed';
         } else {
           status = 'failed';
@@ -2179,7 +2187,7 @@ export class BackgroundTaskRegistry {
         } else if (task.killKind === 'timeout') {
           status = 'failed';
           error = task.error ?? `Timed out after ${String(request.timeoutSeconds ?? 0)}s`;
-        } else if ((code ?? 0) === 0) {
+        } else if (isSuccessfulExit(code, signalName)) {
           status = 'completed';
         } else {
           status = 'failed';
@@ -2436,7 +2444,7 @@ export class BackgroundTaskRegistry {
       });
 
       captured.child.on('close', (code, signalName) => {
-        let status: TaskStatus = (code ?? 0) === 0 && signalName === null ? 'completed' : 'failed';
+        let status: TaskStatus = isSuccessfulExit(code, signalName) ? 'completed' : 'failed';
         let error: string | undefined;
         if (task.killKind === 'timeout') {
           status = 'failed';
@@ -4011,7 +4019,10 @@ export class BackgroundTaskRegistry {
           display: true,
           details: { ...snapshot(task), notified: true },
         },
-        { deliverAs: 'followUp', triggerTurn: task.triggerOnCompletion },
+        {
+          deliverAs: completionNotificationDelivery(task.triggerOnCompletion),
+          triggerTurn: task.triggerOnCompletion,
+        },
       );
       // Synchronous senders return void. A cancelled batch returns false.
       task.notified = delivered !== false;
@@ -4097,11 +4108,12 @@ export class BackgroundTaskRegistry {
     for (const waiter of task.waiters.splice(0)) waiter();
     this.beginTerminalDelivery(task);
     this.publishTerminal(task);
-    // A failed spawn can be awaited by the current tool. Waiting here for agent_end
-    // would deadlock the very run that needs to flush its notification.
-    void this.finishTerminalDelivery(task).catch((error: unknown) => {
+    // Do not block the spawning tool on publication and batched notification delivery.
+    const delivery = this.finishTerminalDelivery(task).catch((error: unknown) => {
       this.logger.error(`[background-tasks] terminal delivery failed for ${task.id}:`, error);
     });
+    this.terminalDeliveries.add(delivery);
+    void delivery.then(() => this.terminalDeliveries.delete(delivery));
   }
 
   private async finishTerminalDelivery(task: BgTask): Promise<void> {

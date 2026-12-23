@@ -23,7 +23,7 @@ export interface PanelState {
   questions?: number;
   todos?: { items: Task[]; total: number; completed: number; limit: number; collapsed: boolean; shortcut: string };
   schedule?: string;
-  jobs?: { running: number; failed: number; stopped: number; done: number; name: string; shortcut: string; focused: boolean; update?: string };
+  jobs?: { running: number; failed: number; stopped: number; done: number; name: string; shortcut: string; focused: boolean };
   fleet?: {
     rows: RunRow[];
     keyboard: boolean;
@@ -133,7 +133,7 @@ export function renderPanel(state: PanelState, theme: Theme, width: number, opti
       jobs.stopped && fg('warning', t(`${jobs.stopped} 停止`, `${jobs.stopped} stopped`)),
       jobs.done && fg('success', t(`${jobs.done} 完成`, `${jobs.done} done`))].filter(Boolean);
     body.push({ hit: { dock: 'jobs' }, label: t('后台', 'Jobs'), color: jobs.failed ? 'error' : jobs.running ? 'accent' : 'muted',
-      text: [counts.join('  '), clean(jobs.name), jobs.update && clean(jobs.update)].filter(Boolean).join(sep),
+      text: [counts.join('  '), clean(jobs.name)].filter(Boolean).join(sep),
       tail: jobs.focused ? t('已聚焦', 'Focused') : [jobs.shortcut, (jobs.done || jobs.failed || jobs.stopped) && '/bg-clear'].filter(Boolean).join('  ') });
   }
   if (schedule) {

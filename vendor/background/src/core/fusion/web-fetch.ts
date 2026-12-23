@@ -838,7 +838,7 @@ function normalizeTurndownLoadError(error: unknown): Error {
     const details = error instanceof Error ? { cause: error } : {};
     return new FusionWebFetchError(
       'extraction_failed',
-      'fusion_web_fetch markdown extraction dependency "turndown" is missing from pi-background-tasks; repair the package install with `pi update --extensions` or `npm install --omit=dev --prefix <pi-background-tasks>`.',
+      'fusion_web_fetch markdown extraction dependency "turndown" is missing from pi-unified-workflow. Reinstall pi-unified-workflow or run `npm install --omit=dev` in its package directory.',
       details,
     );
   }

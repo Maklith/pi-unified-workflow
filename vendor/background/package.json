@@ -1,6 +1,6 @@
 {
   "name": "pi-background-tasks",
-  "version": "2.6.10",
+  "version": "2.8.0",
   "description": "Pi extension for durable background shell tasks, read-only delegated agents, local attested Pi runs, and fixed-purpose Fusion workflows through child Pi processes.",
   "type": "module",
   "license": "ISC",
@@ -77,7 +77,6 @@
     "docs:attest": "npm run docs:attest/record",
     "test:docs": "tsx --test tests/unit/docs-gate.test.ts tests/package/docs-contract.test.ts",
     "payload:check": "npm run build:runtime && node scripts/check-package-payload.mjs",
-    "release:check-version": "node scripts/check-release-version.mjs",
     "prepack": "npm run build:runtime && npm run docs:verify && node scripts/check-package-payload.mjs"
   },
   "pi": {
@@ -89,8 +88,8 @@
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-coding-agent": "^0.81.1 || ^0.82.1 || ^0.83.0 || ^0.84.0",
-    "@earendil-works/pi-tui": "^0.81.1 || ^0.82.1 || ^0.83.0 || ^0.84.0",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
   "devDependencies": {

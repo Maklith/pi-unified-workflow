@@ -9,6 +9,8 @@ import {
   type Component,
   type TUI,
 } from '@earendil-works/pi-tui';
+import type { OutputViewer } from '../core/output-viewer.js';
+import { sanitizeTerminalText } from '../../../todo/tool/sanitize.ts';
 import { DockFrame, dockButtons } from '../../../../workflow-dock.ts';
 import {
   boundedRead,
@@ -22,6 +24,7 @@ import {
 
 export interface TaskManagerTheme {
   fg: Theme['fg'];
+  bg: Theme['bg'];
 }
 
 export type BackgroundTaskForUi = BgTaskSnapshot & { name: string; outputAbsPath: string };
@@ -189,6 +192,7 @@ export interface TaskManagerOptions {
   stopAllRunning: () => Promise<StopAllResult>;
   rerunTask: (task: BgTask) => Promise<BgTask>;
   showOutputPath: (task: BgTask) => void;
+  openOutput?: OutputViewer;
   markSeen: (taskId: string) => void;
   isSeen: (taskId: string) => boolean;
 }
@@ -212,18 +216,19 @@ export class BackgroundTasksManager implements Component {
   private readonly recentActivityByTask = new Map<string, { delta: number; timestamp: number }>();
   private refreshTimer: NodeJS.Timeout;
   private readonly frame: DockFrame;
-  private get listRows() { return Math.max(1, this.frame.rows - Number(!!this.actionMessage)); }
-  private get logRows() { return Math.max(1, this.listRows - 1); }
+  private get bodyRows() { return Math.max(1, this.frame.rows - Number(!!this.actionMessage)); }
+  private get listRows() { return Math.max(1, Math.min(14, this.bodyRows - 1)); }
+  private get logRows() { return Math.max(1, Math.min(12, this.bodyRows - 1)); }
   private selectedId?: string;
   private infoScroll?: number;
 
   constructor(
-    private readonly tui: Pick<TUI, 'requestRender'>,
+    private readonly tui: Pick<TUI, 'requestRender'> & { terminal: Pick<TUI['terminal'], 'rows'> },
     private readonly theme: TaskManagerTheme,
     private readonly done: (result: TaskManagerResult) => void,
     private readonly options: TaskManagerOptions,
   ) {
-    this.frame = new DockFrame(tui, options.zh);
+    this.frame = new DockFrame(tui, options.zh, theme);
     if (options.initialTaskId) {
       this.detailTaskId = options.initialTaskId;
       this.mode = 'detail';
@@ -348,6 +353,11 @@ export class BackgroundTasksManager implements Component {
       if (task) void this.rerunTaskFromUi(task);
       return;
     }
+    if (data === 'o' || data === 'O') {
+      const task = tasks[this.selectedIndex];
+      if (task) void this.openOutputFromUi(task);
+      return;
+    }
     if (data === 'c' || data === 'C') {
       const task = tasks[this.selectedIndex];
       if (task) this.showOutputPathFromUi(task);
@@ -405,6 +415,7 @@ export class BackgroundTasksManager implements Component {
       void this.stopTaskFromUi(task);
       return;
     }
+    if ((data === 'o' || data === 'O') && task) void this.openOutputFromUi(task);
     if ((data === 'c' || data === 'C') && task) {
       this.showOutputPathFromUi(task);
     }
@@ -521,6 +532,20 @@ export class BackgroundTasksManager implements Component {
     this.tui.requestRender();
   }
 
+  private async openOutputFromUi(task: BgTask): Promise<void> {
+    if (!this.options.openOutput) return;
+    try {
+      await this.options.openOutput(task.id);
+      if (task.status !== 'running') this.options.markSeen(task.id);
+      const name = sanitizeTerminalText(taskDisplayName(task));
+      this.actionMessage = this.frame.t(`已打开输出：${name}`, `Opened output of ${name}.`);
+    } catch (error) {
+      const reason = sanitizeTerminalText(error instanceof Error ? error.message : String(error));
+      this.actionMessage = this.frame.t(`打开失败：${reason}`, `Open failed: ${reason}`);
+    }
+    this.tui.requestRender();
+  }
+
   private showOutputPathFromUi(task: BgTask): void {
     this.options.showOutputPath(task);
     this.actionMessage = `Output path shown for ${taskDisplayName(task)}.`;
@@ -596,6 +621,7 @@ export class BackgroundTasksManager implements Component {
     const tasks = this.currentTasks();
     this.followSelection(tasks);
     this.ensureSelectionVisible();
+    this.listScroll = Math.min(this.listScroll, Math.max(0, tasks.length - this.listRows));
 
     const allTasks = this.options.getTasks();
     const allRunning = allTasks.filter((task) => task.status === 'running').length;
@@ -672,6 +698,7 @@ export class BackgroundTasksManager implements Component {
     if (this.actionMessage) body.push(this.theme.fg('warning', `  ${this.actionMessage}`));
     const buttons = dockButtons(this.frame, false);
     buttons.splice(1, 0, [this.frame.t('h 历史', 'h History'), 'h']);
+    if (this.options.openOutput) buttons.splice(1, 0, [this.frame.t('o 输出', 'o Output'), 'o']);
     buttons.push([this.frame.t('c 路径', 'c Path'), 'c']);
     body.push(this.theme.fg('dim', this.frame.t(' k 停止 · a 全部停止 · R 重跑', ' k stop · a stop all · R rerun')));
     const summary = this.frame.zh ? `运行 ${allRunning} · 历史 ${historyCount} · 未读 ${unread}` : subtitle;
@@ -689,10 +716,11 @@ export class BackgroundTasksManager implements Component {
     const name = taskDisplayName(task);
     const body = this.infoScroll === undefined ? this.renderLogs() : this.renderInfo(task, width);
     const buttons = dockButtons(this.frame, true);
+    if (this.options.openOutput) buttons.splice(1, 0, [this.frame.t('o 输出', 'o Output'), 'o']);
     buttons.splice(1, 0, [this.infoScroll !== undefined ? this.frame.t('i 日志', 'i Logs') : this.frame.t('i 信息', 'i Info'), 'i']);
     buttons.push([this.frame.t('r 刷新', 'r Refresh'), 'r'], [this.frame.t('c 路径', 'c Path'), 'c']);
     if (this.infoScroll !== undefined) {
-      this.infoScroll = Math.min(this.infoScroll, Math.max(0, body.length - this.listRows));
+      this.infoScroll = Math.min(this.infoScroll, Math.max(0, body.length - this.bodyRows));
       body.splice(0, this.infoScroll);
     }
     if (this.actionMessage) body.unshift(this.theme.fg('warning', ` ${this.actionMessage}`));

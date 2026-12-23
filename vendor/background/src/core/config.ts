@@ -21,6 +21,10 @@ export type PiBackgroundDockShortcut = (typeof PI_BG_DOCK_SHORTCUT_VALUES)[numbe
 
 export const PI_BG_DEFAULT_DOCK_SHORTCUT: PiBackgroundDockShortcut = 'shift+down';
 
+export const PI_BG_FOOTER_DISPLAY_VALUES = Object.freeze(['all', 'running', 'off'] as const);
+export type PiBackgroundFooterDisplay = (typeof PI_BG_FOOTER_DISPLAY_VALUES)[number];
+export const PI_BG_DEFAULT_FOOTER_DISPLAY: PiBackgroundFooterDisplay = 'all';
+
 export interface PiBackgroundFeatureSelection {
   readonly process: true;
   readonly delegate: boolean;
@@ -32,6 +36,7 @@ export interface PiBackgroundFeatureSelection {
 export interface PiBackgroundConfig {
   readonly features: PiBackgroundFeatureSelection;
   readonly dockShortcut: PiBackgroundDockShortcut;
+  readonly footerDisplay: PiBackgroundFooterDisplay;
 }
 
 const CONFIG_VALUE_EXCERPT_CHARS = 96;
@@ -97,28 +102,30 @@ function parseFeatures(rawValue: string | undefined): PiBackgroundFeatureSelecti
   });
 }
 
-function parseDockShortcut(rawValue: string | undefined): PiBackgroundDockShortcut {
-  const raw = rawValue ?? PI_BG_DEFAULT_DOCK_SHORTCUT;
-  if (!(PI_BG_DOCK_SHORTCUT_VALUES as readonly string[]).includes(raw)) {
-    invalidConfig(
-      'PI_BG_DOCK_SHORTCUT',
-      `accepted values are exactly ${PI_BG_DOCK_SHORTCUT_VALUES.join(',')}`,
-      raw,
-    );
+function parseChoice<Value extends string>(
+  variable: string, raw: unknown, accepted: readonly Value[], defaultValue: Value,
+): Value {
+  if (raw === undefined) return defaultValue;
+  const choice = accepted.find(value => value === raw);
+  if (choice === undefined) {
+    invalidConfig(variable, `accepted values are exactly ${accepted.join(',')}`,
+      typeof raw === 'string' ? raw : JSON.stringify(raw));
   }
-  return raw as PiBackgroundDockShortcut;
+  return choice;
 }
 
 export function parseBackgroundTasksConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): PiBackgroundConfig {
-  const config = loadUnifiedConfigSection<{ features?: unknown; dockShortcut?: unknown }>('background', process.cwd(), allowProjectConfig());
+  const config = loadUnifiedConfigSection<{ features?: unknown; dockShortcut?: unknown; footerDisplay?: unknown }>('background', process.cwd(), allowProjectConfig());
   const selection = Array.isArray(config.features) && config.features.every(item => typeof item === 'string')
     ? config.features.join(',') : config.features;
   const features = parseFeatures(env['PI_BG_FEATURES'] ?? (typeof selection === 'string' ? selection : undefined));
-  const dockShortcut = parseDockShortcut(env['PI_BG_DOCK_SHORTCUT'] ??
-    (typeof config.dockShortcut === 'string' ? config.dockShortcut : undefined));
-  return Object.freeze({ features, dockShortcut });
+  const dockShortcut = parseChoice('PI_BG_DOCK_SHORTCUT', env['PI_BG_DOCK_SHORTCUT'] ?? config.dockShortcut,
+    PI_BG_DOCK_SHORTCUT_VALUES, PI_BG_DEFAULT_DOCK_SHORTCUT);
+  const footerDisplay = parseChoice('PI_BG_FOOTER_DISPLAY', env['PI_BG_FOOTER_DISPLAY'] ?? config.footerDisplay,
+    PI_BG_FOOTER_DISPLAY_VALUES, PI_BG_DEFAULT_FOOTER_DISPLAY);
+  return Object.freeze({ features, dockShortcut, footerDisplay });
 }
 
 export function dockShortcutFooterHint(shortcut: PiBackgroundDockShortcut): string {

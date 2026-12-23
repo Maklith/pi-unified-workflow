@@ -56,6 +56,7 @@ pi install .
 ```
 
 - **导航操作**：用 `↑`、`↓` 和 `Enter`（或在 Pi 全屏模式下直接点击）打开并查看待办、后台或代理详情；按 `Esc` 返回或关闭。
+- **后台任务**：在 `/tasks` 中按 `Enter` 看日志，按 `i` 查看详情，按 `c` 查看输出路径。仅当其他扩展通过 `pi-background-tasks:output-viewer:v1` 注册查看器时，才可按 `o` 打开输出。需要唤醒的通知最多合并 300 毫秒，随后排入下一轮，当前工具批次结束后即可送达，无需等待整次运行结束。后台模块随 Workflow 更新，无需另装独立插件。
 - **会话目标**：目标状态按会话持久化保存，支持 `/reload`、`--resume` 和 `--continue` 恢复；在中止或服务报错时暂停，并在子代理、后台任务和待执行计划完成后自动继续。
 
 ## 配置
@@ -70,7 +71,8 @@ pi install .
   "askUserQuestion": { "collapseKey": "ctrl+]", "notesKey": "n" },
   "background": {
     "features": ["process", "delegate", "fusion", "attested", "attribution"],
-    "dockShortcut": "shift+down"
+    "dockShortcut": "shift+down",
+    "footerDisplay": "all"
   },
   "scheduler": {}
 }
@@ -78,6 +80,7 @@ pi install .
 
 - `panel.mode`：`"full"`（默认）或 `"compact"`。
 - `panel.language`：`"auto"`（默认，简体中文系统显示中文，其他显示英文）、`"zh"` 或 `"en"`。
+- `background.footerDisplay`：`"all"`（默认）显示运行中及未读的已结束任务，`"running"` 只显示运行中任务，`"off"` 隐藏后台任务栏。环境变量 `PI_BG_FOOTER_DISPLAY` 优先级更高。此设置不影响 `/tasks`、完成通知或目标跟踪。
 - `background.features`：必须包含 `"process"`；如需关闭主会话的 Anthropic 订阅 OAuth 接管，移除 `"attribution"` 即可。
 
 ## 开发与测试

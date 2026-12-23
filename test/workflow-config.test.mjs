@@ -45,11 +45,12 @@ test('global config, saved trust, legacy guidance, project overrides and BG envi
   trust.set(cwd, false);
   save(globalFile, { background: { features: ['process', 'delegate'], dockShortcut: 'off' },
     todo: { maxWidgetLines: 13, guidance: { global: true } }, askUserQuestion: { notesKey: 'q' } });
-  save(projectFile, { background: { features: 'process,fusion' }, todo: { maxWidgetLines: 19, guidance: { local: true } },
+  save(projectFile, { background: { features: 'process,fusion', footerDisplay: 'running' }, todo: { maxWidgetLines: 19, guidance: { local: true } },
     askUserQuestion: { collapseKey: 'off' }, subagents: { maxConcurrent: 2 } });
   assert.equal(api.todo.getMaxWidgetLines(), 13);
   assert.equal(api.settings.loadSettings().maxConcurrent, undefined);
   assert.equal(api.parseBackgroundTasksConfig({}).features.delegate, true);
+  assert.equal(api.parseBackgroundTasksConfig({}).footerDisplay, 'all');
   assert.equal(api.questions.loadConfig().notesKey, 'q');
   trust.set(cwd, true);
   assert.equal(api.todo.getMaxWidgetLines(), 19);
@@ -58,6 +59,9 @@ test('global config, saved trust, legacy guidance, project overrides and BG envi
   assert.equal(api.questions.loadConfig().collapseKey, 'off');
   assert.equal(api.parseBackgroundTasksConfig({}).features.fusion, true);
   assert.equal(api.parseBackgroundTasksConfig({}).dockShortcut, 'off');
+  assert.equal(api.parseBackgroundTasksConfig({}).footerDisplay, 'running');
+  assert.equal(api.parseBackgroundTasksConfig({ PI_BG_FOOTER_DISPLAY: 'off' }).footerDisplay, 'off');
+  assert.throws(() => api.parseBackgroundTasksConfig({ PI_BG_FOOTER_DISPLAY: 'hidden' }), /pi_bg_config_invalid: PI_BG_FOOTER_DISPLAY/);
   assert.equal(api.parseBackgroundTasksConfig({ PI_BG_FEATURES: 'process' }).features.fusion, false);
 });
 

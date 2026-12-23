@@ -18,7 +18,7 @@ import { ConversationViewer } from '../../vendor/subagents/src/ui/conversation-v
 import sessionGoal from '../../extensions/session-goal.ts';
 import { ExternalWork } from '../../coordination.ts';
 
-const theme = { fg: (_: string, s: string) => `\x1b[32m${s}\x1b[39m`, bold: (s: string) => s } as Theme;
+const theme = { bg: (_: string, s: string) => s, fg: (_: string, s: string) => `\x1b[32m${s}\x1b[39m`, bold: (s: string) => s } as Theme;
 const plain = (lines: string[]) => lines.map(s => stripVTControlCharacters(s)).join('\n');
 const options = { compact: false, chinese: true, expanded: false, height: 30 };
 const items: Task[] = [
@@ -111,7 +111,9 @@ async function lifecycle(bus: ExtensionAPI['events']) {
   }
   const draw = () => plain(widget.render(88));
   await emit('session_start');
-  assert.equal(widget, undefined);
+  // Callbacks below mount and dispose these components; don't narrow them across events.
+  const assertClosed = (component: unknown) => assert.equal(component, undefined);
+  assertClosed(widget);
   const records = Array.from({ length: 9 }, (_, i) => ({
     id: `${i}`, handle: `worker-${i}`, description: 'test', type: 'general-purpose', status: 'running',
     session: { messages: [{ role: 'user', content: `transcript-${i}` }], subscribe: () => () => {} },
@@ -191,7 +193,7 @@ async function lifecycle(bus: ExtensionAPI['events']) {
       const line = screen.getScreenLines().findIndex(s => s.includes('worker-1'));
       assert.ok(line > 0, 'expected a visible row after the spacer');
       input(`\x1b[<0;8;${line + 1}M`);
-      assert.equal(viewer, undefined);
+      assertClosed(viewer);
       input(`\x1b[<0;8;${line + 1}m`);
       await checkViewer(1, true);
     } finally {
@@ -200,7 +202,7 @@ async function lifecycle(bus: ExtensionAPI['events']) {
     assert.equal(click(1, 'press'), undefined);
     assert.equal(click(y, 'click', 'right'), undefined);
     assert.equal(click(y, 'press')?.handled, true);
-    assert.equal(viewer, undefined);
+    assertClosed(viewer);
     // Another agent jumps to the top while the mouse button is down.
     records[1].startedAt = 999;
     fleet.update();
@@ -269,14 +271,27 @@ async function shortLogWindow() {
     isAgent: false, surviveReload: false, notified: true, notifyOnCompletion: false, triggerOnCompletion: false,
   }));
   const tui = { terminal: { rows: 16 }, requestRender() {} };
+  const opened: string[] = [];
+  const seen: string[] = [];
   const dock = new BackgroundTasksManager(tui, theme, () => {}, {
-    getTasks: () => tasks, isSeen: () => true, markSeen() {}, showOutputPath() {},
+    getTasks: () => tasks, isSeen: () => true, markSeen(id) { seen.push(id); }, showOutputPath() {},
+    openOutput(id) {
+      opened.push(id);
+      if (id === 'new') throw Error('viewer\nfailed');
+    },
     stopTask: async () => assert.fail(), stopAllRunning: async () => assert.fail(), rerunTask: async () => assert.fail(),
   });
   const draw = () => plain(dock.render(70));
   try {
     await writeFile(outputAbsPath, Array.from({ length: 12 }, (_, i) => `log-${i + 1}`).join('\n'));
+    assert.match(draw(), /o Output/);
+    dock.handleInput('o');
+    assert.match(draw(), /Open failed: viewer failed/);
+    assert.deepEqual(seen, []);
     dock.handleInput('\x1b[B');
+    dock.handleInput('O');
+    await nextTick();
+    assert.deepEqual(seen, ['older']);
     dock.handleInput('\r');
     // Await the read-triggered repaint, without depending on a particular filesystem speed.
     await new Promise<void>((resolve, reject) => {
@@ -288,6 +303,15 @@ async function shortLogWindow() {
       };
     });
     tui.requestRender = () => {};
+    assert.equal(draw().split('\n').length, 14);
+    assert.equal(draw().match(/log-\d+/g)?.length, 8);
+    assert.match(draw(), /o Output/);
+    dock.handleInput('o');
+    await nextTick();
+    assert.deepEqual(opened, ['new', 'older', 'older']);
+    dock.handleInput('i');
+    dock.handleInput('i');
+    tui.terminal.rows = 10;
     assert.equal(draw().split('\n').length, 9);
     assert.equal(draw().match(/╭/g)?.length, 1);
     assert.deepEqual(draw().match(/log-\d+/g), ['log-10', 'log-11', 'log-12']);

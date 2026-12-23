@@ -56,6 +56,7 @@ Workflow  ·  ━━────── 1/3  ·  Jobs 1  ·  Runs 1              
 ```
 
 - **Navigation:** Use `↑`/`↓` and `Enter` (or click in Pi fullscreen mode) to open and inspect todos, jobs, or agents; press `Esc` to go back or close.
+- **Background jobs:** In `/tasks`, press `Enter` for logs, `i` for details, or `c` for the output path. If an extension registers a viewer on `pi-background-tasks:output-viewer:v1`, `o` opens the selected output. Wake notifications are batched for up to 300 ms and queued for the next turn boundary, without waiting for the entire agent run to end. Background tasks are bundled; update Workflow rather than installing a second copy.
 - **Session goals:** Goals persist per session across `/reload`, `--resume`, and `--continue`, pause on abort or provider error, and wait for active subagents, background jobs, and pending schedules before automatically continuing.
 
 ## Configuration
@@ -70,7 +71,8 @@ Settings are read from `<agentDir>/pi-unified-workflow.json` (default `~/.pi/age
   "askUserQuestion": { "collapseKey": "ctrl+]", "notesKey": "n" },
   "background": {
     "features": ["process", "delegate", "fusion", "attested", "attribution"],
-    "dockShortcut": "shift+down"
+    "dockShortcut": "shift+down",
+    "footerDisplay": "all"
   },
   "scheduler": {}
 }
@@ -78,6 +80,7 @@ Settings are read from `<agentDir>/pi-unified-workflow.json` (default `~/.pi/age
 
 - `panel.mode`: `"full"` (default) or `"compact"`.
 - `panel.language`: `"auto"` (default, Simplified Chinese on Chinese locales and English otherwise), `"zh"`, or `"en"`.
+- `background.footerDisplay`: `"all"` (default) shows active and unread finished jobs, `"running"` shows only active jobs, and `"off"` hides the jobs row. `PI_BG_FOOTER_DISPLAY` takes precedence. This does not disable `/tasks`, completion notifications or goal tracking.
 - `background.features`: Must include `"process"`. Remove `"attribution"` to disable the Anthropic subscription OAuth provider override in the parent session.
 
 ## Development

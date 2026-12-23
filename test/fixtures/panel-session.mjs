@@ -7,7 +7,7 @@ import { setImmediate as nextTick } from 'node:timers/promises';
 
 // Run in a child with its own agent directory, scheduler storage and no providers.
 const [sdk, entry] = process.argv.slice(2);
-const { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } = await import(pathToFileURL(sdk));
+const { createAgentSession, createEventBus, DefaultResourceLoader, SessionManager, SettingsManager } = await import(pathToFileURL(sdk));
 const cwd = process.cwd();
 const agentDir = process.env.PI_CODING_AGENT_DIR;
 await writeFile(path.join(agentDir, 'pi-unified-workflow.json'), JSON.stringify({
@@ -15,8 +15,9 @@ await writeFile(path.join(agentDir, 'pi-unified-workflow.json'), JSON.stringify(
 }));
 const settingsManager = SettingsManager.inMemory();
 const sessionManager = SessionManager.inMemory(cwd);
+const eventBus = createEventBus();
 const resourceLoader = new DefaultResourceLoader({
-  cwd, agentDir, settingsManager, additionalExtensionPaths: [entry], noExtensions: true,
+  cwd, agentDir, settingsManager, eventBus, additionalExtensionPaths: [entry], noExtensions: true,
   noPromptTemplates: true, noThemes: true, noSkills: true, noContextFiles: true,
 });
 await resourceLoader.reload();
@@ -24,7 +25,7 @@ assert.deepEqual(resourceLoader.getExtensions().errors, []);
 const { session } = await createAgentSession({ cwd, agentDir, settingsManager, sessionManager, resourceLoader });
 const widgets = new Map();
 const errors = [];
-const theme = { fg: (_, s) => s, bold: s => s };
+const theme = { fg: (_, s) => s, bg: (_, s) => s, bold: s => s };
 let overlay;
 let mounted;
 let screenMode = 'regular';
@@ -116,10 +117,23 @@ try {
   const row = text => draw().split('\n').findIndex(line => line.includes(text));
   assert.equal(widget.handleMouse({ type: 'click', y: row('One panel'), x: 8, button: 'left' }), undefined);
   screenMode = 'fullscreen';
-  await open(() => click(widget, row('Panel job')), /后台任务/);
+  await open(() => click(widget, row('Panel job')), /后台任务/, () => {
+    assert.doesNotMatch(lines().join(' '), /o 输出/);
+  });
+  const outputs = [];
+  const off = eventBus.on('pi-background-tasks:output-viewer:v1', ({ register }) => {
+    register(id => outputs.push(id));
+    register(() => assert.fail('Only the first viewer should be used'));
+  });
   await open(() => session.prompt('/tasks'), /后台任务/, () => {
     click(overlay, lines().findIndex(l => l.includes('Panel job')));
     assert.match(lines()[1], /返回.*Panel job/);
+    const outputButton = lines().findIndex(line => line.includes('o 输出'));
+    assert.notEqual(outputButton, -1);
+    overlay.handleInput('o');
+    assert.equal(outputs.length, 1);
+    assert.ok(lines()[2].includes(outputs[0]));
+    off();
     overlay.handleInput('i');
     assert.match(lines().join(' '), /echo panel/);
     overlay.handleInput('\x1b');

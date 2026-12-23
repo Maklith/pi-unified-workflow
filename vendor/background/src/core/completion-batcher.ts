@@ -11,6 +11,7 @@ type BatchMessage = Omit<CompletionNotificationMessage, 'details'> & {
 
 type PendingBatch = {
   messages: CompletionNotificationMessage[];
+  options: CompletionNotificationOptions;
   receipt: PromiseWithResolvers<boolean>;
   timer?: ReturnType<typeof setTimeout>;
 };
@@ -18,7 +19,6 @@ type PendingBatch = {
 /** One activation owns its queue. Only messages with the same wake policy share a receipt. */
 export class CompletionBatcher {
   private readonly pending = new Map<boolean, PendingBatch>();
-  private busy = false;
   private closed = false;
   private readonly send: (
     message: CompletionNotificationMessage | BatchMessage,
@@ -29,27 +29,19 @@ export class CompletionBatcher {
     this.send = send;
   }
 
-  agentStarted(): void {
-    this.busy = true;
-    // An idle window can overlap the start of a user prompt.
-    clearTimeout(this.pending.get(true)?.timer);
-  }
-
   agentEnded(): void {
-    this.busy = false;
     this.flush(true);
   }
 
-  enqueue(message: CompletionNotificationMessage, { triggerTurn }: CompletionNotificationOptions): Promise<boolean> {
+  enqueue(message: CompletionNotificationMessage, options: CompletionNotificationOptions): Promise<boolean> {
+    const { triggerTurn } = options;
     if (this.closed) return Promise.resolve(false);
     let batch = this.pending.get(triggerTurn);
     if (!batch) {
-      batch = { messages: [], receipt: Promise.withResolvers<boolean>() };
+      batch = { messages: [], options, receipt: Promise.withResolvers<boolean>() };
       this.pending.set(triggerTurn, batch);
-      if (!triggerTurn || !this.busy) {
-        // Fixed window from the first completion, so a steady stream cannot starve delivery.
-        batch.timer = setTimeout(() => this.flush(triggerTurn), WINDOW_MS);
-      }
+      // A busy run must not hold steer messages until agent_end. Pi queues them at a tool boundary.
+      batch.timer = setTimeout(() => this.flush(triggerTurn), WINDOW_MS);
     }
     batch.messages.push(message);
     return batch.receipt.promise;
@@ -68,7 +60,7 @@ export class CompletionBatcher {
         display: true,
         content: messages.map((message) => message.content).join('\n'),
         details: { tasks: messages.map((message) => message.details) },
-      }, { deliverAs: 'followUp', triggerTurn });
+      }, batch.options);
       receipt.resolve(true);
     } catch (error) {
       receipt.reject(error);

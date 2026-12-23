@@ -28,12 +28,15 @@ test('unified extension starts and lazily imports the background task manager', 
   const result = await loadExtensions(extensionPaths, process.cwd());
   assert.equal(result.errors.length, 0, JSON.stringify(result.errors, null, 2));
   assert.equal(result.extensions.length, extensionPaths.length);
+  await result.extensions[1].commands.get('test-background-core').handler('');
   const extension = result.extensions[0];
   assert.deepEqual([...extension.commands.keys()].filter((name) => /^goal(?:-|$)/.test(name)).sort(), ['goal', 'goal-clear', 'goal-resume']);
   assert.deepEqual([...extension.tools.keys()].filter((name) => /(?:^|_)goal(?:_|$)/.test(name)).sort(), ['goal_done', 'goal_resume', 'goal_set']);
   assert.deepEqual(extension.tools.get('goal_resume').definition.parameters.properties, {});
   assert.deepEqual(extension.tools.get('goal_set').definition.parameters.required, ['text']);
   assert.ok(extension.commands.has('workflow'));
+  assert.equal(extension.commands.has('bg-update'), false);
+  assert.ok(extension.tools.get('bg_run').definition.promptGuidelines.some(line => line.includes('activation shell policy')));
   const agent = extension.tools.get('Agent').definition;
   const theme = { fg: (_, s) => s, bold: s => s };
   const context = { state: {} };
@@ -65,7 +68,7 @@ test('real Pi session merges scheduler, jobs, todos and goals across reload', {
 }, async t => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'pi-panel-session-'));
   t.after(() => rm(cwd, { recursive: true, force: true, maxRetries: 5 }));
-  const env = { ...process.env, PI_CODING_AGENT_DIR: cwd, PI_BG_DISABLE_UPDATE_CHECK: '1', PI_OFFLINE: '1' };
+  const env = { ...process.env, PI_CODING_AGENT_DIR: cwd, PI_OFFLINE: '1' };
   await promisify(execFile)(process.execPath, [path.join(packageRoot, 'test/fixtures/panel-session.mjs'),
     path.resolve(sdkEntry), path.join(packageRoot, 'extensions/index.ts')], { cwd, env, timeout: 25000 });
 });
@@ -93,7 +96,7 @@ test('the real scheduler blocks Goal from timer creation through scheduled turn 
   await result.extensions[0].commands.get('test-scheduler-goal').handler('');
 });
 
-test('real bg_run jobs publish individual terminal events but send a single follow-up', {
+test('real bg_run jobs publish individual terminal events and steer batches before agent_end', {
   skip: !sdkEntry && 'Set PI_SDK_PATH to the installed Pi SDK dist/index.js',
   timeout: 15000,
 }, async t => {
@@ -107,7 +110,11 @@ test('real bg_run jobs publish individual terminal events but send a single foll
   const sent = [];
   const result = await loadExtensions([path.join(packageRoot, 'vendor/background/src/extension.ts')], cwd, bus);
   assert.deepEqual(result.errors, []);
-  result.runtime.sendMessage = (message, options) => sent.push({ message, options });
+  const delivered = Promise.withResolvers();
+  result.runtime.sendMessage = (message, options) => {
+    sent.push({ message, options });
+    if (sent.flatMap(({ message: m }) => m.details.tasks ?? [m.details]).length === 5) delivered.resolve();
+  };
   const ext = result.extensions[0];
   let active = [...ext.tools.keys()];
   result.runtime.getActiveTools = () => active;
@@ -122,41 +129,51 @@ test('real bg_run jobs publish individual terminal events but send a single foll
     events.push(task);
     if (events.length === 6) done.resolve();
   });
-  const previous = process.env.PI_BG_DISABLE_UPDATE_CHECK;
-  process.env.PI_BG_DISABLE_UPDATE_CHECK = '1';
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(String(url));
+    throw new Error('Unexpected network request during task startup');
+  });
   try {
     await emit('session_start', { reason: 'startup' });
+    assert.deepEqual(requests, []);
     await emit('agent_start');
     await Promise.all(Array.from({ length: 6 }, (_, i) => execute('bg_run', {
       command: i === 4 ? 'node -e "process.exit(7)"' : 'echo finished',
       name: `job ${i}`, isAgent: false, notifyOnCompletion: i !== 5,
     })));
     await done.promise;
-    await nextTick(); // let the publication gate release each terminal snapshot
-    assert.equal(sent.length, 0);
-    const snapshots = async () => (await execute('bg_status', {})).details.tasks;
-    assert.ok((await snapshots()).every(task => !task.notified));
+    await delivered.promise; // no agent_end required, even on a slow machine with multiple windows
+    const count = sent.length;
     await emit('agent_end', { messages: [] });
     await nextTick();
-    assert.equal(sent.length, 1);
-    const [{ message, options }] = sent;
-    assert.deepEqual(options, { deliverAs: 'followUp', triggerTurn: true });
-    assert.equal(message.customType, 'background-task-notification');
-    assert.equal(message.content.match(/<background-task-notification>/g).length, 5);
-    assert.deepEqual(message.details.tasks.map(task => task.id), events.filter(task => task.notifyOnCompletion).map(task => task.id));
-    assert.match(message.content, /<exit-code>7<\/exit-code>/);
-    assert.ok(!message.content.includes('job 5'));
-    assert.ok((await snapshots()).every(task => task.notified === task.notifyOnCompletion));
-    const renderer = ext.messageRenderers.get(message.customType);
-    const render = expanded => renderer(message, { expanded }, { fg: (_, text) => text }).render(300).join('\n');
+    assert.equal(sent.length, count);
+    const records = sent.flatMap(({ message, options }) => {
+      assert.deepEqual(options, { deliverAs: 'steer', triggerTurn: true });
+      assert.equal(message.customType, 'background-task-notification');
+      const tasks = message.details.tasks ?? [message.details];
+      assert.equal(message.content.match(/<background-task-notification>/g).length, tasks.length);
+      return tasks;
+    });
+    assert.deepEqual(records.map(task => task.id), events.filter(task => task.notifyOnCompletion).map(task => task.id));
+    const xml = sent.map(({ message }) => message.content).join('\n');
+    assert.match(xml, /<exit-code>7<\/exit-code>/);
+    assert.ok(!xml.includes('job 5'));
+    assert.ok((await execute('bg_status', {})).details.tasks.every(task => task.notified === task.notifyOnCompletion));
+    const renderer = ext.messageRenderers.get('background-task-notification');
+    const render = expanded => renderer({ details: { tasks: records } }, { expanded }, { fg: (_, text) => text }).render(300).join('\n');
     assert.match(render(false), /5 tasks finished/);
     assert.match(render(false), /\[bg failed\] job 4/);
     assert.doesNotMatch(render(false), /Output:/);
     assert.equal(render(true).match(/Output:/g).length, 5);
+    assert.deepEqual(requests, []);
   } finally {
-    if (previous === undefined) delete process.env.PI_BG_DISABLE_UPDATE_CHECK;
-    else process.env.PI_BG_DISABLE_UPDATE_CHECK = previous;
     await emit('session_shutdown', { reason: 'quit' });
+  }
+  for (const task of events) {
+    const file = path.resolve(cwd, task.outputPath.replace(/\.output$/, '.json'));
+    const persisted = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(persisted.notified, task.notifyOnCompletion, task.id);
   }
 });
 
@@ -168,12 +185,6 @@ test('EventBus run and host rerun both block Goal until their work settles', {
   const { createEventBus } = await import(pathToFileURL(path.join(sdk, 'core/event-bus.js')).href);
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'pi-bg-gate-'));
   t.after(() => rm(cwd, { recursive: true, force: true, maxRetries: 5 }));
-  const previous = process.env.PI_BG_DISABLE_UPDATE_CHECK;
-  process.env.PI_BG_DISABLE_UPDATE_CHECK = '1';
-  t.after(() => {
-    if (previous === undefined) delete process.env.PI_BG_DISABLE_UPDATE_CHECK;
-    else process.env.PI_BG_DISABLE_UPDATE_CHECK = previous;
-  });
   const bus = createEventBus();
   const result = await loadExtensions([path.join(packageRoot, 'test/fixtures/background-activity.ts')], cwd, bus);
   assert.deepEqual(result.errors, []);
@@ -219,7 +230,7 @@ test('EventBus run and host rerun both block Goal until their work settles', {
     const { leaseId, activationId } = await request('subscribe', { clientId: 'gate-test' });
     await request('rerun', { leaseId, activationId, sequence: 1, taskId: task.id });
     await check(true);
-    assert.equal((await delivered.promise).triggerTurn, false);
+    assert.deepEqual(await delivered.promise, { deliverAs: 'followUp', triggerTurn: false });
     await nextTick();
     await check(false);
   } finally { await emit('session_shutdown', 'quit'); }
