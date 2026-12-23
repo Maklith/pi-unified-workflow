@@ -37,7 +37,7 @@
     "test": "node --test test/*.test.mjs",
     "test:lazy-load": "node --test test/lazy-load-smoke.test.mjs"
   },
-  "keywords": ["pi-package", "pi-extension", "goal", "todo", "ask-user-question", "scheduler", "background-tasks", "subagents"],
+  "keywords": ["pi-package", "pi-extension", "pi-unified", "unified", "goal", "todo", "ask-user-question", "scheduler", "background-tasks", "subagents"],
   "pi": {
     "extensions": ["./extensions/index.ts"],
     "skills": []

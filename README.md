@@ -4,6 +4,13 @@ English | [简体中文](README.zh-CN.md)
 
 A single Pi extension unifying session goals, todos, interactive questions, background jobs, scheduled prompts, and subagents under one workflow panel.
 
+## Pi Unified plugin series
+
+This package is part of the **Pi Unified plugin series**. Each plugin is published independently:
+
+- [`pi-unified-workflow`](https://github.com/Maklith/pi-unified-workflow): this repository; goals, todos, questions, background jobs, schedules, and subagents.
+- [`pi-unified-render`](https://github.com/Maklith/pi-unified-render): code cards, local path interactions, image previews, and clipboard screenshots.
+
 ## Install
 
 Requires Node.js >= 22.19.0 and Pi (tested with Pi 1.10.0).

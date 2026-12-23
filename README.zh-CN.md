@@ -4,6 +4,13 @@
 
 一个整合会话目标、待办清单、交互提问、后台任务、定时提示和子代理的 Pi 扩展，并在统一面板中集中展示。
 
+## Pi Unified 插件系列
+
+本插件属于 **Pi Unified 插件系列**，功能以独立 Pi 插件发布：
+
+- [`pi-unified-workflow`](https://github.com/Maklith/pi-unified-workflow)：本仓库，目标、待办、交互提问、后台任务、定时提示和子代理。
+- [`pi-unified-render`](https://github.com/Maklith/pi-unified-render)：代码卡片、本地路径交互、图片预览和剪贴板截图。
+
 ## 安装
 
 需要 Node.js >= 22.19.0 和 Pi（已在 Pi 1.10.0 测试）。
