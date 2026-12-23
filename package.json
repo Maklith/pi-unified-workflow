@@ -37,7 +37,13 @@
     "test": "node --test test/*.test.mjs",
     "test:lazy-load": "node --test test/lazy-load-smoke.test.mjs"
   },
-  "keywords": ["pi-package", "pi-extension", "pi-unified", "unified", "goal", "todo", "ask-user-question", "scheduler", "background-tasks", "subagents"],
+  "keywords": [
+    "pi-package", "pi-extension", "pi-coding-agent", "pi-unified", "unified",
+    "workflow", "workflow-panel", "tui", "goal", "session-goals", "todo", "task-management",
+    "ask-user-question", "interactive-prompts", "background-tasks", "background-jobs",
+    "scheduler", "cron", "scheduled-prompts",
+    "subagents", "multi-agent", "agent-orchestration", "task-delegation"
+  ],
   "pi": {
     "extensions": ["./extensions/index.ts"],
     "skills": []
